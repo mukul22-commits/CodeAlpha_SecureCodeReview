@@ -23,13 +23,12 @@ from flask import (
     Flask,
     abort,
     g,
+    has_request_context,
     request,
-    render_template_string,
     redirect,
+    render_template,
     session,
 )
-
-from markupsafe import escape
 
 app = Flask(__name__)
 
@@ -212,229 +211,27 @@ def _valid_host(host):
 
 
 ############################################################
+# TEMPLATE CONTEXT
+############################################################
+
+@app.context_processor
+def inject_session_user():
+    if not has_request_context():
+        return {"logged_in": False, "current_user": None}
+    return {
+        "logged_in": "user" in session,
+        "current_user": session.get("user"),
+    }
+
+
+############################################################
 # HOME PAGE
 ############################################################
 
 @app.route("/")
 def home():
-    return render_template_string("""
+    return render_template("home.html")
 
-<!DOCTYPE html>
-
-<html>
-
-<head>
-
-<title>CodeAlpha Secure Coding Review</title>
-
-<style>
-
-body{
-
-margin:0;
-
-font-family:Arial,Helvetica,sans-serif;
-
-background:#0f172a;
-
-color:white;
-
-}
-
-.wrapper{
-
-width:85%;
-
-margin:50px auto;
-
-}
-
-.header{
-
-background:#1e293b;
-
-padding:35px;
-
-border-radius:15px;
-
-box-shadow:0 0 15px rgba(0,0,0,.35);
-
-text-align:center;
-
-}
-
-.header h1{
-
-margin:0;
-
-color:#38bdf8;
-
-}
-
-.cards{
-
-display:flex;
-
-justify-content:center;
-
-gap:25px;
-
-margin-top:35px;
-
-flex-wrap:wrap;
-
-}
-
-.card{
-
-width:240px;
-
-background:#1e293b;
-
-padding:25px;
-
-border-radius:15px;
-
-text-align:center;
-
-box-shadow:0 0 12px rgba(0,0,0,.3);
-
-}
-
-.card h3{
-
-color:#38bdf8;
-
-}
-
-.btn{
-
-display:inline-block;
-
-margin-top:15px;
-
-padding:12px 22px;
-
-background:#0ea5e9;
-
-border-radius:6px;
-
-text-decoration:none;
-
-color:white;
-
-font-weight:bold;
-
-}
-
-.footer{
-
-margin-top:35px;
-
-text-align:center;
-
-color:#94a3b8;
-
-}
-
-</style>
-
-</head>
-
-<body>
-
-<div class="wrapper">
-
-<div class="header">
-
-<h1>🔒 Secure Flask Application</h1>
-
-<p>
-
-CodeAlpha Secure Coding Review
-
-</p>
-
-<p>
-
-This application demonstrates secure coding practices
-after remediating multiple security vulnerabilities.
-
-</p>
-
-</div>
-
-<div class="cards">
-
-<div class="card">
-
-<h3>🔑 Login</h3>
-
-<p>
-
-Secure authentication with PBKDF2 password hashing.
-
-</p>
-
-<a href="/login" class="btn">
-
-Open
-
-</a>
-
-</div>
-
-<div class="card">
-
-<h3>🔍 Search</h3>
-
-<p>
-
-Safe parameterized SQL queries.
-
-</p>
-
-<a href="/search?q=test" class="btn">
-
-Open
-
-</a>
-
-</div>
-
-<div class="card">
-
-<h3>📡 Ping</h3>
-
-<p>
-
-Protected command execution.
-
-</p>
-
-<a href="/ping" class="btn">
-
-Open
-
-</a>
-
-</div>
-
-</div>
-
-<div class="footer">
-
-Python • Flask • SQLite • Bandit
-
-</div>
-
-</div>
-
-</body>
-
-</html>
-
-""")
 
 
 ############################################################
@@ -474,178 +271,12 @@ def login():
             _record_login_attempt()
             error = "Invalid username or password"
 
-    return render_template_string("""
+    return render_template(
+        "login.html",
+        error=error,
+        csrf_token=get_csrf_token()
+    )
 
-<!DOCTYPE html>
-
-<html>
-
-<head>
-
-<title>Secure Login</title>
-
-<style>
-
-body{
-
-margin:0;
-
-padding:0;
-
-font-family:Arial,Helvetica,sans-serif;
-
-background:#0f172a;
-
-}
-
-.container{
-
-width:400px;
-
-margin:70px auto;
-
-background:white;
-
-padding:35px;
-
-border-radius:12px;
-
-box-shadow:0 10px 25px rgba(0,0,0,.25);
-
-}
-
-h2{
-
-text-align:center;
-
-color:#2563eb;
-
-}
-
-input{
-
-width:100%;
-
-padding:12px;
-
-margin-top:12px;
-
-margin-bottom:18px;
-
-border:1px solid #ccc;
-
-border-radius:6px;
-
-box-sizing:border-box;
-
-}
-
-button{
-
-width:100%;
-
-padding:12px;
-
-background:#2563eb;
-
-color:white;
-
-border:none;
-
-border-radius:6px;
-
-cursor:pointer;
-
-font-size:16px;
-
-}
-
-button:hover{
-
-background:#1d4ed8;
-
-}
-
-.error{
-
-color:red;
-
-text-align:center;
-
-}
-
-.home{
-
-text-align:center;
-
-margin-top:20px;
-
-}
-
-.home a{
-
-text-decoration:none;
-
-color:#2563eb;
-
-}
-
-</style>
-
-</head>
-
-<body>
-
-<div class="container">
-
-<h2>🔒 Secure Login</h2>
-
-<form method="POST">
-
-<input
-type="text"
-name="username"
-placeholder="Username"
-required>
-
-<input
-type="password"
-name="password"
-placeholder="Password"
-required>
-
-<input
-type="hidden"
-name="csrf_token"
-value="{{ csrf_token }}">
-
-<button type="submit">
-
-Login
-
-</button>
-
-</form>
-
-<p class="error">
-
-{{ error }}
-
-</p>
-
-<div class="home">
-
-<a href="/">⬅ Return Home</a>
-
-</div>
-
-</div>
-
-</body>
-
-</html>
-
-""", error=error, csrf_token=get_csrf_token())
 
 
 ############################################################
@@ -657,123 +288,13 @@ def dashboard():
     if "user" not in session:
         return redirect("/login")
 
-    return render_template_string("""
+    return render_template(
+        "dashboard.html",
+        user=session.get("user"),
+        admin=session.get("admin"),
+        max_attempts=RATE_LIMIT_MAX_ATTEMPTS,
+    )
 
-<!DOCTYPE html>
-
-<html>
-
-<head>
-
-<title>Dashboard</title>
-
-<style>
-
-body{
-
-font-family:Arial;
-
-background:#f4f7fa;
-
-padding:40px;
-
-}
-
-.card{
-
-max-width:700px;
-
-margin:auto;
-
-background:white;
-
-padding:30px;
-
-border-radius:12px;
-
-box-shadow:0 5px 15px rgba(0,0,0,.15);
-
-}
-
-h1{
-
-color:#2563eb;
-
-}
-
-</style>
-
-</head>
-
-<body>
-
-<div class="card">
-
-<h1>
-
-Welcome {{ user }}
-
-</h1>
-
-<p>
-
-Authentication Successful.
-
-</p>
-
-<p>
-
-Admin Privileges:
-
-<strong>{{ admin }}</strong>
-
-</p>
-
-<hr>
-
-<h3>
-
-Implemented Security Fixes
-
-</h3>
-
-<ul>
-
-<li>✔ SQL Injection Prevention</li>
-
-<li>✔ XSS Protection</li>
-
-<li>✔ Secure Password Hashing (PBKDF2)</li>
-
-<li>✔ Secure Sessions</li>
-
-<li>✔ Security Headers</li>
-
-<li>✔ Path Traversal Protection</li>
-
-<li>✔ Command Injection Protection</li>
-
-</ul>
-
-<p>
-
-<a href="/">Return Home</a>
-
-</p>
-
-</div>
-
-</body>
-
-</html>
-
-""",
-
-user=escape(session["user"]),
-
-admin=session["admin"]
-
-)
 
 
 ############################################################
@@ -791,32 +312,10 @@ def search():
         (f"%{q}%",)
     ).fetchall()
 
-    users = "".join(
-        f"<li>{escape(r[0])}</li>"
-        for r in rows
-    )
+    users = [r[0] for r in rows]
 
-    return f"""
+    return render_template("search.html", q=q, users=users)
 
-    <h2>Search Result</h2>
-
-    <p>
-
-    Search:
-
-    <strong>{escape(q)}</strong>
-
-    </p>
-
-    <ul>
-
-    {users}
-
-    </ul>
-
-    <a href="/">Return Home</a>
-
-    """
 
 
 ############################################################
@@ -826,12 +325,10 @@ def search():
 @app.route("/download")
 def download():
     base = os.path.abspath("files")
+    filename = request.args.get("file", "readme.txt")
 
     path = os.path.abspath(
-        os.path.join(
-            base,
-            request.args.get("file", "readme.txt")
-        )
+        os.path.join(base, filename)
     )
 
     try:
@@ -851,7 +348,12 @@ def download():
     except OSError:
         abort(500)
 
-    return "<pre>" + escape(content) + "</pre>"
+    return render_template(
+        "download.html",
+        filename=filename,
+        content=content
+    )
+
 
 
 ############################################################
@@ -869,11 +371,24 @@ def ping():
         or "8.8.8.8"
     ).strip()
 
+    error = ""
+    output = ""
+
     if not _valid_host(host):
-        return "Invalid host", 400
+        return render_template(
+            "ping.html",
+            host=host,
+            error="Invalid host",
+            output=""
+        ), 400
 
     if PING_EXE is None:
-        return "ping is not available on this system", 500
+        return render_template(
+            "ping.html",
+            host=host,
+            error="ping is not available on this system",
+            output=""
+        ), 500
 
     # `host` was validated against a strict allowlist regex above.
     result = subprocess.run(  # nosec B603
@@ -882,41 +397,75 @@ def ping():
         text=True
     )
 
-    return "<pre>" + escape(result.stdout) + "</pre>"
+    output = result.stdout
+
+    return render_template(
+        "ping.html",
+        host=host,
+        output=output,
+        error=""
+    )
+
 
 
 ############################################################
 # REGISTER
 ############################################################
 
-@app.route("/register", methods=["POST"])
+@app.route("/register", methods=["GET", "POST"])
 @csrf_required
 def register():
-    user = (request.form.get("username") or "").strip()
-    password = request.form.get("password") or ""
+    message = ""
+    error = ""
 
-    if not USERNAME_RE.fullmatch(user):
-        return "Invalid username: 3-32 chars, letters/digits/underscore only", 400
+    if request.method == "POST":
+        user = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
 
-    if not is_valid_password(password):
-        return "Invalid password: must be 8-128 characters", 400
+        if not USERNAME_RE.fullmatch(user):
+            return render_template(
+                "register.html",
+                error="Invalid username: 3-32 chars, letters/digits/underscore only",
+                message="",
+                csrf_token=get_csrf_token()
+            ), 400
 
-    conn = get_db()
+        if not is_valid_password(password):
+            return render_template(
+                "register.html",
+                error="Invalid password: must be 8-128 characters",
+                message="",
+                csrf_token=get_csrf_token()
+            ), 400
 
-    try:
-        conn.execute(
-            "INSERT INTO users(username,password) VALUES(?,?)",
-            (
-                user,
-                hash_password(password)
+        conn = get_db()
+
+        try:
+            conn.execute(
+                "INSERT INTO users(username,password) VALUES(?,?)",
+                (
+                    user,
+                    hash_password(password)
+                )
             )
-        )
-        conn.commit()
+            conn.commit()
+            message = "Account created successfully."
 
-    except sqlite3.IntegrityError:
-        return "User exists", 409
+        except sqlite3.IntegrityError:
+            return render_template(
+                "register.html",
+                error="User exists",
+                message="",
+                csrf_token=get_csrf_token()
+            ), 409
 
-    return "Registered!"
+    return render_template(
+        "register.html",
+        error=error,
+        message=message,
+        csrf_token=get_csrf_token()
+    )
+
 
 
 ############################################################
@@ -944,115 +493,13 @@ def secure_headers(response):
 
 @app.errorhandler(404)
 def page_not_found(e):
-    return render_template_string("""
+    return render_template(
+        "error.html",
+        code=404,
+        title="Page not found",
+        message="The page you requested could not be found."
+    ), 404
 
-<!DOCTYPE html>
-
-<html>
-
-<head>
-
-<title>404 - Page Not Found</title>
-
-<style>
-
-body{
-
-margin:0;
-
-font-family:Arial,Helvetica,sans-serif;
-
-background:#0f172a;
-
-display:flex;
-
-justify-content:center;
-
-align-items:center;
-
-height:100vh;
-
-color:white;
-
-}
-
-.card{
-
-background:#1e293b;
-
-padding:40px;
-
-border-radius:15px;
-
-text-align:center;
-
-box-shadow:0 10px 20px rgba(0,0,0,.3);
-
-}
-
-h1{
-
-font-size:80px;
-
-margin:0;
-
-color:#ef4444;
-
-}
-
-p{
-
-font-size:18px;
-
-color:#cbd5e1;
-
-}
-
-a{
-
-display:inline-block;
-
-margin-top:20px;
-
-padding:12px 25px;
-
-background:#2563eb;
-
-color:white;
-
-text-decoration:none;
-
-border-radius:8px;
-
-font-weight:bold;
-
-}
-
-</style>
-
-</head>
-
-<body>
-
-<div class="card">
-
-<h1>404</h1>
-
-<p>
-
-The page you requested could not be found.
-
-</p>
-
-<a href="/">Return Home</a>
-
-</div>
-
-</body>
-
-</html>
-
-"""), 404
 
 
 ############################################################
@@ -1061,120 +508,23 @@ The page you requested could not be found.
 
 @app.errorhandler(500)
 def internal_error(e):
-    return render_template_string("""
-
-<!DOCTYPE html>
-
-<html>
-
-<head>
-
-<title>500 - Server Error</title>
-
-<style>
-
-body{
-
-font-family:Arial,sans-serif;
-
-background:#0f172a;
-
-color:white;
-
-display:flex;
-
-justify-content:center;
-
-align-items:center;
-
-height:100vh;
-
-}
-
-.card{
-
-background:#1e293b;
-
-padding:40px;
-
-border-radius:15px;
-
-text-align:center;
-
-}
-
-a{
-
-display:inline-block;
-
-margin-top:20px;
-
-padding:12px 25px;
-
-background:#2563eb;
-
-color:white;
-
-text-decoration:none;
-
-border-radius:8px;
-
-}
-
-</style>
-
-</head>
-
-<body>
-
-<div class="card">
-
-<h1>500</h1>
-
-<p>An unexpected error occurred. Please try again later.</p>
-
-<a href="/">Return Home</a>
-
-</div>
-
-</body>
-
-</html>
-
-"""), 500
+    return render_template(
+        "error.html",
+        code=500,
+        title="Server error",
+        message="An unexpected error occurred. Please try again later."
+    ), 500
 
 
 @app.errorhandler(429)
 def too_many_requests(e):
-    return render_template_string("""
+    return render_template(
+        "error.html",
+        code=429,
+        title="Too many requests",
+        message="Too many requests. Please try again later."
+    ), 429
 
-<!DOCTYPE html>
-
-<html>
-
-<head>
-
-<title>429 - Too Many Requests</title>
-
-</head>
-
-<body style="font-family:Arial,sans-serif;background:#0f172a;color:white;display:flex;justify-content:center;align-items:center;height:100vh;">
-
-<div style="background:#1e293b;padding:40px;border-radius:15px;text-align:center;">
-
-<h1>429</h1>
-
-<p>Too many requests. Please try again later.</p>
-
-<a href="/" style="display:inline-block;margin-top:20px;padding:12px 25px;background:#2563eb;color:white;text-decoration:none;border-radius:8px;">Return Home</a>
-
-</div>
-
-</body>
-
-</html>
-
-"""), 429
 
 
 ############################################################

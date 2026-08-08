@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Home &middot; CodeAlpha Secure Review{% endblock %}
+{% block content %}
+<section class="hero">
+  <span class="eyebrow">CodeAlpha Task 3 &middot; Secure Code Review</span>
+  <h1>Hardened Flask Application</h1>
+  <p class="lead">A secure implementation that demonstrates modern defensive controls &mdash;
+    parameterized SQL, PBKDF2 password hashing, signed sessions, CSRF tokens,
+    output escaping and strict security headers.</p>
+  <div class="hero-actions">
+    <a href="/login" class="btn btn-lg">Login</a>
+    <a href="/register" class="btn btn-ghost btn-lg">Create account</a>
+  </div>
+</section>
+
+<section class="card-grid">
+  <article class="card">
+    <div class="card-icon">&#128273;</div>
+    <h3>Authentication</h3>
+    <p>PBKDF2-HMAC-SHA256 hashing with per-user random salts and constant-time
+      verification. Rate limiting protects the login endpoint.</p>
+    <a href="/login" class="btn">Open Login</a>
+  </article>
+
+  <article class="card">
+    <div class="card-icon">&#128269;</div>
+    <h3>User Search</h3>
+    <p>SQL injection resistant: every query uses bound parameters. Output is
+      HTML-escaped so stored XSS payloads render as plain text.</p>
+    <a href="/search?q=test" class="btn">Try Search</a>
+  </article>
+
+  <article class="card">
+    <div class="card-icon">&#128230;</div>
+    <h3>Download</h3>
+    <p>Path traversal safe: requests are resolved to a canonical path and
+      confined to the <code>files/</code> sandbox directory.</p>
+    <a href="/download?file=readme.txt" class="btn">Open Download</a>
+  </article>
+
+  <article class="card">
+    <div class="card-icon">&#127760;</div>
+    <h3>Network Ping</h3>
+    <p>Command injection resistant: host input passes a strict allowlist and the
+      command is executed without a shell.</p>
+    <a href="/ping" class="btn">Open Ping</a>
+  </article>
+</section>
+
+<section class="panel">
+  <h2>Security pillars demonstrated</h2>
+  <ul class="check-list">
+    <li>&#10004; SQL injection prevention &mdash; parameterized queries</li>
+    <li>&#10004; Cross-site scripting (XSS) protection &mdash; autoescaping templates</li>
+    <li>&#10004; Secure password storage &mdash; PBKDF2-HMAC-SHA256</li>
+    <li>&#10004; Signed, HttpOnly session cookies &mdash; no pickle serialization</li>
+    <li>&#10004; CSRF protection on all state-changing forms</li>
+    <li>&#10004; Path traversal protection &mdash; canonical path allowlist</li>
+    <li>&#10004; Command injection protection &mdash; allowlist + arg list</li>
+    <li>&#10004; Security headers &mdash; CSP, HSTS, X-Frame-Options, nosniff</li>
+    <li>&#10004; Login rate limiting &amp; generic error pages</li>
+  </ul>
+</section>
+{% endblock %}

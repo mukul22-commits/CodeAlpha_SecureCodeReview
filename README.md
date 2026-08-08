@@ -102,7 +102,7 @@ error page and an `after_request` security-header middleware.
 | Concern | `vulnerable_app.py` | `fixed_app.py` |
 |---------|---------------------|----------------|
 | Database access | f-string SQL concatenation | parameterized queries |
-| Output | raw HTML interpolation | `escape()` + Jinja autoescaping |
+| Output | raw HTML interpolation | Jinja templates with autoescaping |
 | Passwords | unsalted MD5 | PBKDF2-HMAC-SHA256, 100k iterations, 16-byte salt |
 | Verification | — | `hmac.compare_digest` (constant time) |
 | Secrets | hardcoded in source | environment variable + random dev fallback |
@@ -118,7 +118,7 @@ error page and an `after_request` security-header middleware.
 ## Security Controls (implemented in `fixed_app.py`)
 
 1. **SQL injection prevention** — parameterized queries for all statements.
-2. **XSS prevention** — output escaping with `markupsafe.escape`; Jinja autoescaping.
+2. **XSS prevention** — Jinja template autoescaping on all rendered output.
 3. **Password security** — salted PBKDF2-HMAC-SHA256 (100k iterations) with
    constant-time verification.
 4. **Secret management** — `APP_SECRET_KEY` from environment; production startup
@@ -180,6 +180,18 @@ CodeAlpha_SecureCodingReview/
 ├── SECURITY_AUDIT.md            # Phase 1 audit findings
 ├── database/                    # SQLite evidence files
 ├── files/                       # Download sandbox directory
+├── static/
+│   └── style.css                # UI stylesheet (self-hosted, CSP-compatible)
+├── templates/                   # Jinja templates (autoescaped output)
+│   ├── base.html                # Shared layout (navbar + footer)
+│   ├── home.html
+│   ├── login.html
+│   ├── register.html
+│   ├── dashboard.html
+│   ├── search.html
+│   ├── download.html
+│   ├── ping.html
+│   └── error.html               # 400/403/404/500/429 error pages
 ├── screenshots/                 # Captured screenshots of the fixed app
 ├── docs/
 │   └── Project_Report.md        # Submission report
@@ -266,7 +278,10 @@ Captured live from the running fixed implementation (Microsoft Edge, headless).
 |------|------------|
 | Home | [fixed_home.png](screenshots/fixed_home.png) |
 | Login | [fixed_login.png](screenshots/fixed_login.png) |
+| Register | [fixed_register.png](screenshots/fixed_register.png) |
 | Search results | [fixed_search.png](screenshots/fixed_search.png) |
+| Download | [fixed_download.png](screenshots/fixed_download.png) |
+| Ping | [fixed_ping.png](screenshots/fixed_ping.png) |
 | Custom 404 | [fixed_404.png](screenshots/fixed_404.png) |
 
 The authenticated dashboard page is not captured because it requires an interactive

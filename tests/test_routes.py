@@ -27,7 +27,7 @@ def test_debug_endpoint_removed(client):
 
 
 def test_500_handler_has_no_stacktrace():
-    with fixed_app.app.app_context():
+    with fixed_app.app.test_request_context("/"):
         html, code = fixed_app.internal_error(Exception("boom"))
     assert code == 500
     assert "boom" not in html
@@ -36,7 +36,7 @@ def test_500_handler_has_no_stacktrace():
 
 
 def test_429_handler():
-    with fixed_app.app.app_context():
+    with fixed_app.app.test_request_context("/"):
         html, code = fixed_app.too_many_requests(Exception("rate"))
     assert code == 429
     assert "Too many requests" in html

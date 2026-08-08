@@ -68,7 +68,7 @@ The most severe issues:
 | Control | Implementation |
 |---|---|
 | SQL injection prevention | Parameterized queries for all statements |
-| XSS prevention | `markupsafe.escape` + Jinja autoescaping |
+| XSS prevention | Jinja template autoescaping |
 | Password storage | PBKDF2-HMAC-SHA256, 100,000 iterations, 16-byte random salt |
 | Password verification | `hmac.compare_digest` (constant-time) |
 | Secret management | `APP_SECRET_KEY` environment variable; fails closed in production |
