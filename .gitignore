@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 *.db-journal
+*.db
 
 venv/
 .venv/
@@ -9,3 +10,4 @@ venv/
 .idea/
 
 *.log
+.pytest_cache/

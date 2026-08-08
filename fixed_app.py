@@ -8,13 +8,21 @@ Author: Mukul Sharma
 import hashlib
 import hmac
 import os
-import secrets
-import sqlite3
-import subprocess
 import re
+import secrets
+import shutil
+import sqlite3
+# subprocess is required for /ping; all arguments are allowlisted before use.
+import subprocess  # nosec B404
+import time
+import warnings
+from datetime import timedelta
+from functools import wraps
 
 from flask import (
     Flask,
+    abort,
+    g,
     request,
     render_template_string,
     redirect,
@@ -25,15 +33,41 @@ from markupsafe import escape
 
 app = Flask(__name__)
 
-app.secret_key = os.environ.get(
-    "APP_SECRET_KEY",
-    secrets.token_hex(32)
-)
+APP_ENV = os.environ.get("APP_ENV", "development")
+
+SECRET_KEY = os.environ.get("APP_SECRET_KEY")
+if not SECRET_KEY:
+    if APP_ENV == "production":
+        raise RuntimeError(
+            "APP_SECRET_KEY must be set via the environment in production."
+        )
+    SECRET_KEY = secrets.token_hex(32)
+    warnings.warn(
+        "APP_SECRET_KEY is not set; using a random development-only key. "
+        "Sessions will be invalidated on every restart."
+    )
+
+app.secret_key = SECRET_KEY
 
 DB_PATH = os.environ.get(
     "DB_PATH",
     "app_secure.db"
 )
+
+# Session security: signed Flask session cookie
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = (
+    os.environ.get("SESSION_COOKIE_SECURE", "0") == "1"
+)
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=8)
+
+# Login rate limiting (in-memory; educational demo only)
+RATE_LIMIT_MAX_ATTEMPTS = int(os.environ.get("RATE_LIMIT_MAX_ATTEMPTS", "5"))
+RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "300"))
+_login_attempts = {}
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,32}$")
 
 
 ############################################################
@@ -41,21 +75,33 @@ DB_PATH = os.environ.get(
 ############################################################
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = getattr(g, "_db", None)
 
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS users(
-            id INTEGER PRIMARY KEY,
-            username TEXT UNIQUE,
-            password TEXT
+    if conn is None:
+        conn = sqlite3.connect(DB_PATH, timeout=5)
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users(
+                id INTEGER PRIMARY KEY,
+                username TEXT UNIQUE,
+                password TEXT
+            )
+            """
         )
-        """
-    )
 
-    conn.commit()
+        conn.commit()
+        g._db = conn
 
     return conn
+
+
+@app.teardown_appcontext
+def close_db(exc):
+    conn = g.pop("_db", None)
+
+    if conn is not None:
+        conn.close()
 
 
 ############################################################
@@ -76,11 +122,92 @@ def hash_password(password: str, salt=None):
 
 
 def verify_password(password, stored):
-    salt_hex, digest = stored.split(":")
+    try:
+        salt_hex, _digest = stored.split(":", 1)
+        salt = bytes.fromhex(salt_hex)
+    except (AttributeError, TypeError, ValueError):
+        return False
 
     return hmac.compare_digest(
-        hash_password(password, bytes.fromhex(salt_hex)),
+        hash_password(password, salt),
         stored
+    )
+
+
+def is_valid_password(password):
+    return isinstance(password, str) and 8 <= len(password) <= 128
+
+
+def get_csrf_token():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return session["csrf_token"]
+
+
+def csrf_required(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if request.method == "POST":
+            token = request.form.get("csrf_token")
+            if not token or not hmac.compare_digest(
+                token, get_csrf_token()
+            ):
+                abort(400, description="CSRF token missing or invalid")
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
+def _client_ip():
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.remote_addr or "unknown"
+
+
+def _is_login_rate_limited():
+    now = time.time()
+    attempts = [
+        t for t in _login_attempts.get(_client_ip(), [])
+        if now - t < RATE_LIMIT_WINDOW_SECONDS
+    ]
+    return len(attempts) >= RATE_LIMIT_MAX_ATTEMPTS
+
+
+def _record_login_attempt():
+    key = _client_ip()
+    now = time.time()
+    attempts = [
+        t for t in _login_attempts.get(key, [])
+        if now - t < RATE_LIMIT_WINDOW_SECONDS
+    ]
+    attempts.append(now)
+    _login_attempts[key] = attempts
+
+
+def _clear_login_attempts():
+    _login_attempts.pop(_client_ip(), None)
+
+
+def _valid_host(host):
+    """Strict allowlist for ping targets: IPv4 addresses or DNS hostnames.
+
+    Each label must start and end with an alphanumeric character and contain
+    only letters, digits, or hyphens. Consecutive dots, shell metacharacters
+    and empty labels are rejected.
+    """
+    if not isinstance(host, str) or not (1 <= len(host) <= 253):
+        return False
+
+    if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host):
+        return all(0 <= int(octet) <= 255 for octet in host.split("."))
+
+    return bool(
+        re.fullmatch(
+            r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?"
+            r"(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*",
+            host,
+        )
     )
 
 
@@ -315,29 +442,37 @@ Python • Flask • SQLite • Bandit
 ############################################################
 
 @app.route("/login", methods=["GET", "POST"])
+@csrf_required
 def login():
     error = ""
 
     if request.method == "POST":
-        username = request.form["username"]
+        if _is_login_rate_limited():
+            abort(429, description="Too many login attempts. Please try again later.")
 
-        conn = get_db()
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
 
-        row = conn.execute(
-            "SELECT * FROM users WHERE username=?",
-            (username,)
-        ).fetchone()
+        if not USERNAME_RE.fullmatch(username) or not password:
+            _record_login_attempt()
+            error = "Invalid username or password"
+        else:
+            conn = get_db()
 
-        if row and verify_password(
-            request.form["password"],
-            row[2]
-        ):
-            session["user"] = row[1]
-            session["admin"] = False
+            row = conn.execute(
+                "SELECT * FROM users WHERE username=?",
+                (username,)
+            ).fetchone()
 
-            return redirect("/dashboard")
+            if row and verify_password(password, row[2]):
+                _clear_login_attempts()
+                session["user"] = row[1]
+                session["admin"] = False
 
-        error = "Invalid username or password"
+                return redirect("/dashboard")
+
+            _record_login_attempt()
+            error = "Invalid username or password"
 
     return render_template_string("""
 
@@ -479,6 +614,11 @@ name="password"
 placeholder="Password"
 required>
 
+<input
+type="hidden"
+name="csrf_token"
+value="{{ csrf_token }}">
+
 <button type="submit">
 
 Login
@@ -505,7 +645,7 @@ Login
 
 </html>
 
-""", error=error)
+""", error=error, csrf_token=get_csrf_token())
 
 
 ############################################################
@@ -642,7 +782,7 @@ admin=session["admin"]
 
 @app.route("/search")
 def search():
-    q = request.args.get("q", "")
+    q = (request.args.get("q", "") or "")[:200]
 
     conn = get_db()
 
@@ -694,18 +834,34 @@ def download():
         )
     )
 
-    if not path.startswith(base):
-        return "Forbidden", 403
+    try:
+        common = os.path.commonpath([base, path])
+    except ValueError:
+        abort(403)
 
-    with open(path, "r") as f:
-        return "<pre>" + escape(f.read()) + "</pre>"
+    if common != base:
+        abort(403)
+
+    if not os.path.isfile(path):
+        abort(404)
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read()
+    except OSError:
+        abort(500)
+
+    return "<pre>" + escape(content) + "</pre>"
 
 
 ############################################################
 # PING
 ############################################################
 
+PING_EXE = shutil.which("ping")
+
 @app.route("/ping", methods=["GET", "POST"])
+@csrf_required
 def ping():
     host = (
         request.form.get("host")
@@ -713,11 +869,15 @@ def ping():
         or "8.8.8.8"
     ).strip()
 
-    if not re.fullmatch(r"[\w.-]+", host) or host.startswith((";", "|", "&", "$")):
+    if not _valid_host(host):
         return "Invalid host", 400
 
-    result = subprocess.run(
-        ["ping", "-n", "1", host],
+    if PING_EXE is None:
+        return "ping is not available on this system", 500
+
+    # `host` was validated against a strict allowlist regex above.
+    result = subprocess.run(  # nosec B603
+        [PING_EXE, "-n", "1", host],
         capture_output=True,
         text=True
     )
@@ -730,8 +890,16 @@ def ping():
 ############################################################
 
 @app.route("/register", methods=["POST"])
+@csrf_required
 def register():
-    user = request.form["username"]
+    user = (request.form.get("username") or "").strip()
+    password = request.form.get("password") or ""
+
+    if not USERNAME_RE.fullmatch(user):
+        return "Invalid username: 3-32 chars, letters/digits/underscore only", 400
+
+    if not is_valid_password(password):
+        return "Invalid password: must be 8-128 characters", 400
 
     conn = get_db()
 
@@ -740,7 +908,7 @@ def register():
             "INSERT INTO users(username,password) VALUES(?,?)",
             (
                 user,
-                hash_password(request.form["password"])
+                hash_password(password)
             )
         )
         conn.commit()
@@ -762,6 +930,10 @@ def secure_headers(response):
     response.headers["Content-Security-Policy"] = "default-src 'self'"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+    if not response.headers.get("Content-Type"):
+        response.headers["Content-Type"] = "text/html; charset=utf-8"
 
     return response
 
@@ -881,6 +1053,128 @@ The page you requested could not be found.
 </html>
 
 """), 404
+
+
+############################################################
+# CUSTOM 500 AND 429 PAGES (no stack traces exposed)
+############################################################
+
+@app.errorhandler(500)
+def internal_error(e):
+    return render_template_string("""
+
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<title>500 - Server Error</title>
+
+<style>
+
+body{
+
+font-family:Arial,sans-serif;
+
+background:#0f172a;
+
+color:white;
+
+display:flex;
+
+justify-content:center;
+
+align-items:center;
+
+height:100vh;
+
+}
+
+.card{
+
+background:#1e293b;
+
+padding:40px;
+
+border-radius:15px;
+
+text-align:center;
+
+}
+
+a{
+
+display:inline-block;
+
+margin-top:20px;
+
+padding:12px 25px;
+
+background:#2563eb;
+
+color:white;
+
+text-decoration:none;
+
+border-radius:8px;
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="card">
+
+<h1>500</h1>
+
+<p>An unexpected error occurred. Please try again later.</p>
+
+<a href="/">Return Home</a>
+
+</div>
+
+</body>
+
+</html>
+
+"""), 500
+
+
+@app.errorhandler(429)
+def too_many_requests(e):
+    return render_template_string("""
+
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<title>429 - Too Many Requests</title>
+
+</head>
+
+<body style="font-family:Arial,sans-serif;background:#0f172a;color:white;display:flex;justify-content:center;align-items:center;height:100vh;">
+
+<div style="background:#1e293b;padding:40px;border-radius:15px;text-align:center;">
+
+<h1>429</h1>
+
+<p>Too many requests. Please try again later.</p>
+
+<a href="/" style="display:inline-block;margin-top:20px;padding:12px 25px;background:#2563eb;color:white;text-decoration:none;border-radius:8px;">Return Home</a>
+
+</div>
+
+</body>
+
+</html>
+
+"""), 429
 
 
 ############################################################
