@@ -51,16 +51,16 @@ areas, plus line-level variants) — 6 High, 5 Medium, 3 Low.
 
 The most severe issues:
 
-- **CWE-89 SQL Injection** (`vulnerable_app.py:35,69,97`) — f-string query
+- **CWE-89 SQL Injection** (`vulnerable_app.py:97,151,222`) — f-string query
   construction enabled `' OR 1=1 --` authentication bypass and data exfiltration.
   Fixed with parameterized statements.
-- **CWE-502 Insecure Deserialization** (`vulnerable_app.py:40,59`) — attacker-
+- **CWE-502 Insecure Deserialization** (`vulnerable_app.py:102,128`) — attacker-
   controlled `pickle` payload in a cookie permits remote code execution. Fixed by
   replacing client-trusted data with server-side signed Flask sessions.
-- **CWE-78 Command Injection** (`vulnerable_app.py:88`) — `os.popen` on raw input
+- **CWE-78 Command Injection** (`vulnerable_app.py:203`) — `os.popen` on raw input
   permitted arbitrary command execution. Fixed with a strict host allowlist and
   argument-list `subprocess.run` (no shell).
-- **CWE-22 Path Traversal** (`vulnerable_app.py:77`) — fixed by canonical path
+- **CWE-22 Path Traversal** (`vulnerable_app.py:172`) — fixed by canonical path
   resolution (`os.path.commonpath`) enforced against an allowlisted base directory.
 
 ## 5. Security Controls Implemented

@@ -307,6 +307,24 @@ h3 { font-size: 1.05rem; margin: 0 0 8px; }
   flex-wrap: wrap;
 }
 
+/* ---------- vulnerable-baseline banner ---------- */
+.vuln-bar {
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  color: #fff;
+  text-align: center;
+  font-weight: 700;
+  font-size: 0.85rem;
+  letter-spacing: 0.04em;
+  padding: 8px 16px;
+}
+.vuln-bar a { color: #fff; text-decoration: underline; }
+.brand.warn span {
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
 /* ---------- auth note ---------- */
 .auth-note { margin-top: 22px; margin-bottom: 0; }
 

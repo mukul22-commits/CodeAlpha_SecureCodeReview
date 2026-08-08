@@ -83,17 +83,17 @@ error page and an `after_request` security-header middleware.
 
 | CWE ID | Name | Location (baseline) | Remediation (fixed) |
 |--------|------|---------------------|----------------------|
-| CWE-89 | SQL Injection | `vulnerable_app.py:35,69,97` | Parameterized queries (`?` placeholders) |
-| CWE-79 | Cross-Site Scripting | `vulnerable_app.py:72` | `escape()` output encoding |
+| CWE-89 | SQL Injection | `vulnerable_app.py:97,151,222` | Parameterized queries (`?` placeholders) |
+| CWE-79 | Cross-Site Scripting | `vulnerable_app.py:153` | `escape()` output encoding |
 | CWE-798 | Hardcoded Credentials | `vulnerable_app.py:12-13` | `APP_SECRET_KEY` env var |
-| CWE-327 | Broken/Weak Hash | `vulnerable_app.py:22` | PBKDF2-HMAC-SHA256 + salt |
-| CWE-502 | Insecure Deserialization | `vulnerable_app.py:40,59` | Signed Flask sessions, no pickle |
-| CWE-22 | Path Traversal | `vulnerable_app.py:77` | `os.path.commonpath` base-dir allowlist |
-| CWE-78 | OS Command Injection | `vulnerable_app.py:88` | Host allowlist + argument-list subprocess |
-| CWE-200 | Information Exposure | `vulnerable_app.py:104` | Route removed |
-| CWE-209 | Error Message Disclosure | `vulnerable_app.py:82` | Generic 403/404/500 responses |
-| CWE-94 / CWE-605 | Debug / Bind All | `vulnerable_app.py:107` | `debug=False`, bind `127.0.0.1` |
-| CWE-614 | Cookie Scope | `vulnerable_app.py:42` | HttpOnly + SameSite=Lax + configurable Secure |
+| CWE-327 | Broken/Weak Hash | `vulnerable_app.py:54` | PBKDF2-HMAC-SHA256 + salt |
+| CWE-502 | Insecure Deserialization | `vulnerable_app.py:102,128` | Signed Flask sessions, no pickle |
+| CWE-22 | Path Traversal | `vulnerable_app.py:172` | `os.path.commonpath` base-dir allowlist |
+| CWE-78 | OS Command Injection | `vulnerable_app.py:203` | Host allowlist + argument-list subprocess |
+| CWE-200 | Information Exposure | `vulnerable_app.py:229` | Route removed |
+| CWE-209 | Error Message Disclosure | `vulnerable_app.py:195` | Generic 403/404/500 responses |
+| CWE-94 / CWE-605 | Debug / Bind All | `vulnerable_app.py:232` | `debug=False`, bind `127.0.0.1` |
+| CWE-614 | Cookie Scope | `vulnerable_app.py:104` | HttpOnly + SameSite=Lax + configurable Secure |
 | CWE-352 | CSRF (missing control) | n/a (absent) | Per-request CSRF tokens on POST |
 | CWE-307 | Brute Force (missing control) | n/a (absent) | In-memory login rate limiting |
 
@@ -272,7 +272,9 @@ python -m bandit -r vulnerable_app.py
 
 ## Screenshots
 
-Captured live from the running fixed implementation (Microsoft Edge, headless).
+Captured live from the running implementations (Microsoft Edge, headless).
+
+### Fixed implementation (`fixed_app.py`)
 
 | Page | Screenshot |
 |------|------------|
@@ -284,8 +286,20 @@ Captured live from the running fixed implementation (Microsoft Edge, headless).
 | Ping | [fixed_ping.png](screenshots/fixed_ping.png) |
 | Custom 404 | [fixed_404.png](screenshots/fixed_404.png) |
 
+### Vulnerable baseline (`vulnerable_app.py`)
+
+| Page | Screenshot |
+|------|------------|
+| Home | [vulnerable_home.png](screenshots/vulnerable_home.png) |
+| Login | [vulnerable_login.png](screenshots/vulnerable_login.png) |
+| Search results | [vulnerable_search.png](screenshots/vulnerable_search.png) |
+| Download | [vulnerable_download.png](screenshots/vulnerable_download.png) |
+| Ping | [vulnerable_ping.png](screenshots/vulnerable_ping.png) |
+| Default 404 | [vulnerable_404.png](screenshots/vulnerable_404.png) |
+
 The authenticated dashboard page is not captured because it requires an interactive
-login session; it can be viewed locally by logging in.
+login session; it can be viewed locally by logging in. The vulnerable baseline has no
+custom 404 handler, so its 404 page is Flask's default (white) page.
 
 ## Limitations
 

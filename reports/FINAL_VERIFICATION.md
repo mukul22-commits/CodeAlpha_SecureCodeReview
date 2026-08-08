@@ -15,10 +15,10 @@
 | 5 | Repository-wide scan | `python -m bandit -r .` | **PASS** — 116 findings, all accounted for (13 intentional baseline + 103 test artifacts: B101 `assert` statements and B105/B106 password literals in test fixtures; 0 in `fixed_app.py`) | scan rerun 2026-08-08 |
 | 6 | Repository structure | directory walk + `git ls-files` | **PASS** — all documented directories/files present | see structure below |
 | 7 | README / doc relative links | automated link check | **PASS** — all relative links resolve | — |
-| 8 | Screenshots | `screenshots/` inspection | **PASS** — 4 valid PNG captures of the running fixed app | `screenshots/fixed_*.png` |
+| 8 | Screenshots | `screenshots/` inspection | **PASS** — 13 valid PNG captures (7 fixed + 6 vulnerable baseline) of the running apps | `screenshots/fixed_*.png`, `screenshots/vulnerable_*.png` |
 | 9 | Secret scan | automated regex scan of all text files | **PASS** — no unexpected secrets; the only credentials are the documented demo values inside `vulnerable_app.py` (intentional) | — |
 | 10 | `.gitignore` | file inspection | **PASS** — ignores `__pycache__/`, `*.pyc`, `*.db*`, `venv/`, `.vscode/`, `.idea/`, `*.log`, `.pytest_cache/` | `.gitignore` |
-| 11 | `vulnerable_app.py` remains intentionally vulnerable | diff + Bandit | **PASS** — unchanged since audit; 13 Bandit findings retained | `git status` (untracked/unmodified) |
+| 11 | `vulnerable_app.py` remains intentionally vulnerable | diff + Bandit | **PASS** — behavior and all vulns unchanged since audit (UI restyled only); 13 Bandit findings retained | `git status` (modified) |
 | 12 | `fixed_app.py` is the secure implementation | Bandit + pytest | **PASS** — 0 Bandit issues; all 46 security tests pass | `reports/` |
 
 ## 1. Compilation
@@ -66,7 +66,8 @@ CodeAlpha_SecureCodingReview/
 ├── .gitignore
 ├── database/                        # evidence (app.db, app_secure.db)
 ├── files/readme.txt                 # download sandbox sample
-├── screenshots/fixed_{home,login,search,404}.png
+├── screenshots/fixed_*.png           # 7 captures (home, login, register, search, download, ping, 404)
+├── screenshots/vulnerable_*.png      # 6 captures (home, login, search, download, ping, 404)
 ├── docs/Project_Report.md
 ├── reports/
 │   ├── SECURITY_REVIEW.md
@@ -94,15 +95,25 @@ All relative markdown links resolve to existing files (checked programmatically)
 
 ## 8. Screenshots
 
-Four valid PNG captures taken live from the running fixed implementation:
+Thirteen valid PNG captures taken live from the running implementations:
 
 - `screenshots/fixed_home.png`
 - `screenshots/fixed_login.png`
+- `screenshots/fixed_register.png`
 - `screenshots/fixed_search.png`
+- `screenshots/fixed_download.png`
+- `screenshots/fixed_ping.png`
 - `screenshots/fixed_404.png`
+- `screenshots/vulnerable_home.png`
+- `screenshots/vulnerable_login.png`
+- `screenshots/vulnerable_search.png`
+- `screenshots/vulnerable_download.png`
+- `screenshots/vulnerable_ping.png`
+- `screenshots/vulnerable_404.png`
 
 The authenticated dashboard is not captured (requires an interactive login
-session); it can be viewed locally.
+session); it can be viewed locally. The vulnerable baseline has no custom 404
+handler, so `vulnerable_404.png` shows Flask's default (white) page.
 
 ## 9. Secret Scan
 
@@ -120,8 +131,9 @@ Verified: `__pycache__/`, `*.pyc`, `*.db-journal`, `*.db`, `venv/`, `.venv/`,
 
 ## 11–12. Baseline vs Fixed
 
-- `vulnerable_app.py`: **unchanged** since the audit; all 13 Bandit findings and
-  14 documented vulnerability classes remain, preserving the educational baseline.
+- `vulnerable_app.py`: behavior and every vulnerability **unchanged** since the
+  audit; the UI was restyled to match the fixed app while preserving all 13 Bandit
+  findings and 14 documented vulnerability classes, keeping the educational baseline.
 - `fixed_app.py`: **0** Bandit issues; **46/46** security regression tests pass;
   all security controls implemented per the Phase 2 specification.
 

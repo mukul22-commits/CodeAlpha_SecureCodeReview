@@ -66,20 +66,20 @@ Severity uses the project's CVSS-style scale.
 
 | ID | Finding | CWE | Severity | Location | Documented in SECURITY_REVIEW.md? | Remediation status |
 |---|---|---|---|---|---|---|
-| V-01 | SQL injection in login → auth bypass (`' OR 1=1 --`) | CWE-89 | High (9.8) | `vulnerable_app.py:35` | Yes (#1) | Fixed in `fixed_app.py:326-329` |
-| V-02 | SQL injection in `/search` (LIKE f-string) | CWE-89 | High (9.8) | `vulnerable_app.py:69` | Yes (#1b, grouped) | Fixed in `fixed_app.py:649-652` |
-| V-03 | SQL injection in `/register` INSERT | CWE-89 | Medium | `vulnerable_app.py:97` | Yes (#8) | Fixed in `fixed_app.py:739-745` |
-| V-04 | Reflected XSS in `/search` (raw `q` and results) | CWE-79 | Medium (6.1) | `vulnerable_app.py:70-72` | Yes (#2) | Fixed in `fixed_app.py:655-668` |
-| V-05 | Hardcoded credential `DB_PASSWORD = "admin123"` (dead code, never used) | CWE-798 / CWE-259 | High (8.1) | `vulnerable_app.py:12` | Yes (#3) | Fixed in `fixed_app.py:28-31` |
-| V-06 | Hardcoded weak `SECRET_KEY` (cookie-signing compromise) | CWE-798 | Medium | `vulnerable_app.py:13` | **No** | Fixed in `fixed_app.py:28-31` |
-| V-07 | MD5 password hashing (unsalted, crackable) | CWE-327 | Medium (5.9) | `vulnerable_app.py:21-22` | Yes (#4) | Fixed in `fixed_app.py:65-84` |
-| V-08 | Insecure deserialization — pickle in cookie (`pickle.dumps`/`pickle.loads`) → RCE | CWE-502 | High (9.8) | `vulnerable_app.py:40, 59` | Yes (#5) | Fixed in `fixed_app.py` (Flask signed session) |
-| V-09 | Path traversal in `/download` | CWE-22 | High (7.5) | `vulnerable_app.py:77-80` | Yes (#6) | Fixed in `fixed_app.py:688-701` |
-| V-10 | OS command injection in `/ping` via `os.popen` | CWE-78 | High (9.8) | `vulnerable_app.py:88` | Yes (#7) | Fixed in `fixed_app.py:708-725` |
-| V-11 | Info disclosure `/debug` → `systeminfo` via `shell=True` | CWE-200 / CWE-78 | Medium | `vulnerable_app.py:101-104` | **No** | Removed in `fixed_app.py` (no such route) |
-| V-12 | Error message disclosure (`Error: {e}` leaks filesystem/paths) | CWE-209 | Low | `vulnerable_app.py:82` | **No** | Fixed in `fixed_app.py:697-701` (generic 403 / escaped) |
-| V-13 | Debug mode + bind `0.0.0.0` (Werkzeug console RCE, CWE-94; exposure, CWE-605) | CWE-94 / CWE-605 | High / Medium | `vulnerable_app.py:107` | **No** (Bandit only) | Fixed in `fixed_app.py:898-901` |
-| V-14 | Session cookie set without `HttpOnly`/`Secure` | CWE-614 | Medium | `vulnerable_app.py:42` | **No** | Partially fixed (Flask session default `HttpOnly`, but `Secure`/`SameSite` not configured — see F-01) |
+| V-01 | SQL injection in login → auth bypass (`' OR 1=1 --`) | CWE-89 | High (9.8) | `vulnerable_app.py:97` | Yes (#1) | Fixed in `fixed_app.py:260-263` |
+| V-02 | SQL injection in `/search` (LIKE f-string) | CWE-89 | High (9.8) | `vulnerable_app.py:151` | Yes (#1b, grouped) | Fixed in `fixed_app.py:311-314` |
+| V-03 | SQL injection in `/register` INSERT | CWE-89 | Medium | `vulnerable_app.py:222` | Yes (#8) | Fixed in `fixed_app.py:445-449` |
+| V-04 | Reflected XSS in `/search` (raw `q` and results) | CWE-79 | Medium (6.1) | `vulnerable_app.py:151-153` | Yes (#2) | Fixed in `fixed_app.py:317` |
+| V-05 | Hardcoded credential `DB_PASSWORD = "admin123"` (dead code, never used) | CWE-798 / CWE-259 | High (8.1) | `vulnerable_app.py:12` | Yes (#3) | Fixed in `fixed_app.py:37-48` |
+| V-06 | Hardcoded weak `SECRET_KEY` (cookie-signing compromise) | CWE-798 | Medium | `vulnerable_app.py:13` | **No** | Fixed in `fixed_app.py:37-48` |
+| V-07 | MD5 password hashing (unsalted, crackable) | CWE-327 | Medium (5.9) | `vulnerable_app.py:53-54` | Yes (#4) | Fixed in `fixed_app.py:110-132` |
+| V-08 | Insecure deserialization — pickle in cookie (`pickle.dumps`/`pickle.loads`) → RCE | CWE-502 | High (9.8) | `vulnerable_app.py:102, 128` | Yes (#5) | Fixed in `fixed_app.py` (Flask signed session) |
+| V-09 | Path traversal in `/download` | CWE-22 | High (7.5) | `vulnerable_app.py:172-175` | Yes (#6) | Fixed in `fixed_app.py:335-352` |
+| V-10 | OS command injection in `/ping` via `os.popen` | CWE-78 | High (9.8) | `vulnerable_app.py:203` | Yes (#7) | Fixed in `fixed_app.py:394` |
+| V-11 | Info disclosure `/debug` → `systeminfo` via `shell=True` | CWE-200 / CWE-78 | Medium | `vulnerable_app.py:229` | **No** | Removed in `fixed_app.py` (no such route) |
+| V-12 | Error message disclosure (`Error: {e}` leaks filesystem/paths) | CWE-209 | Low | `vulnerable_app.py:195` | **No** | Fixed in `fixed_app.py:342-346` (generic 403 / escaped) |
+| V-13 | Debug mode + bind `0.0.0.0` (Werkzeug console RCE, CWE-94; exposure, CWE-605) | CWE-94 / CWE-605 | High / Medium | `vulnerable_app.py:232` | **No** (Bandit only) | Fixed in `fixed_app.py:542-546` |
+| V-14 | Session cookie set without `HttpOnly`/`Secure` | CWE-614 | Medium | `vulnerable_app.py:104` | **No** | Partially fixed (Flask session default `HttpOnly`, but `Secure`/`SameSite` not configured — see F-01) |
 
 > The `vulnerable_app.py` docstring and README claim **"8 vulnerabilities"**. Manual review finds
 > **11 distinct issues** (14 counted with line items). The claims undercount by ~3–6 issues.
@@ -90,19 +90,19 @@ Severity uses the project's CVSS-style scale.
 
 | Test | CWE | Severity | Line | Description |
 |---|---|---|---|---|
-| B324 | CWE-327 | HIGH | 22 | Weak MD5 hash |
-| B605 | CWE-78 | HIGH | 88 | Process started with a shell |
-| B201 | CWE-94 | HIGH | 107 | `debug=True` Flask app |
-| B608 | CWE-89 | MEDIUM | 35 | SQLi (login) |
-| B608 | CWE-89 | MEDIUM | 69 | SQLi (search) |
-| B608 | CWE-89 | MEDIUM | 97 | SQLi (register) |
-| B301 | CWE-502 | MEDIUM | 59 | `pickle.loads` |
-| B104 | CWE-605 | MEDIUM | 107 | Bind to all interfaces |
+| B324 | CWE-327 | HIGH | 54 | Weak MD5 hash |
+| B605 | CWE-78 | HIGH | 203 | Process started with a shell |
+| B201 | CWE-94 | HIGH | 232 | `debug=True` Flask app |
+| B608 | CWE-89 | MEDIUM | 97 | SQLi (login) |
+| B608 | CWE-89 | MEDIUM | 151 | SQLi (search) |
+| B608 | CWE-89 | MEDIUM | 222 | SQLi (register) |
+| B301 | CWE-502 | MEDIUM | 128 | `pickle.loads` |
+| B104 | CWE-605 | MEDIUM | 232 | Bind to all interfaces |
 | B403 | CWE-502 | LOW | 6 | Import of `pickle` |
 | B105 | CWE-259 | LOW | 12 | Hardcoded password `admin123` |
 | B105 | CWE-259 | LOW | 13 | Hardcoded password `supersecretkey` |
-| B607 | CWE-78 | LOW | 104 | Partial executable path |
-| B602 | CWE-78 | LOW | 104 | `shell=True` subprocess |
+| B607 | CWE-78 | LOW | 229 | Partial executable path |
+| B602 | CWE-78 | LOW | 229 | `shell=True` subprocess |
 
 ---
 
@@ -110,16 +110,16 @@ Severity uses the project's CVSS-style scale.
 
 | ID | Finding | CWE | Severity | Location | Status |
 |---|---|---|---|---|---|
-| F-01 | Session cookie flags: `SESSION_COOKIE_SECURE` and `SESSION_COOKIE_SAMESITE` not configured (defaults `False`/`None`); `SESSION_COOKIE_HTTPONLY` only relies on Flask default | CWE-614 | Medium | `fixed_app.py:26-36` (app config) | **Missing** |
-| F-02 | No CSRF protection on state-changing POST endpoints (`/login`, `/register`, `/ping`) | CWE-352 | Medium | `fixed_app.py:317, 732, 708` | **Missing** (use Flask-WTF) |
-| F-03 | No brute-force protection / rate limiting / account lockout on `/login` | CWE-307 | Medium | `fixed_app.py:317` | **Missing** (educational note) |
-| F-04 | Path traversal check uses `path.startswith(base)` — prefix-confusion if a sibling directory shares the prefix (e.g. `files` vs `files2`); prefer `os.path.commonpath` | CWE-22 (defense-in-depth) | Low | `fixed_app.py:697` | Improvement |
-| F-05 | `verify_password()` raises `ValueError` on malformed stored hash (`split(":")`), causing 500 | — | Low | `fixed_app.py:79-84` | Improvement (try/except) |
-| F-06 | `/download` default target `files/readme.txt` — `files/` directory does not exist in repo → 500 on default request | — | Low (functional) | `fixed_app.py:686-701` | Fix (add dir + sample file, or default to existing file) |
-| F-07 | `app.secret_key` silently falls back to a random token → all sessions invalidated on restart; should log/warn and require env var in production | — | Low (robustness) | `fixed_app.py:28-31` | Improvement |
-| F-08 | No `Strict-Transport-Security` / HTTPS enforcement (relevant once deployed behind TLS) | CWE-319 | Low | `fixed_app.py:758-766` | Missing |
-| F-09 | Bandit residual LOW findings remain: B404 (subprocess import, line 13), B607 + B603 (partial path / untrusted input at line 719). Low severity; resolve with `shutil.which("ping")` + `# nosec B404` with justification | CWE-78 (informational) | Low | `fixed_app.py:13, 719` | Improvement |
-| F-10 | No real authorization model — `session["admin"] = False` is hardcoded; dashboard renders `admin` from session. Acceptable for a demo, but should be stated explicitly | — | Info | `fixed_app.py:336, 634` | Document |
+| F-01 | Session cookie flags: `SESSION_COOKIE_SECURE` and `SESSION_COOKIE_SAMESITE` not configured (defaults `False`/`None`); `SESSION_COOKIE_HTTPONLY` only relies on Flask default | CWE-614 | Medium | `fixed_app.py:57-60` (app config) | **Missing** |
+| F-02 | No CSRF protection on state-changing POST endpoints (`/login`, `/register`, `/ping`) | CWE-352 | Medium | `fixed_app.py:242, 416, 366` | **Missing** (use Flask-WTF) |
+| F-03 | No brute-force protection / rate limiting / account lockout on `/login` | CWE-307 | Medium | `fixed_app.py:241-248` | **Missing** (educational note) |
+| F-04 | Path traversal check uses `path.startswith(base)` — prefix-confusion if a sibling directory shares the prefix (e.g. `files` vs `files2`); prefer `os.path.commonpath` | CWE-22 (defense-in-depth) | Low | `fixed_app.py:335` | Improvement |
+| F-05 | `verify_password()` raises `ValueError` on malformed stored hash (`split(":")`), causing 500 | — | Low | `fixed_app.py:123-132` | Improvement (try/except) |
+| F-06 | `/download` default target `files/readme.txt` — `files/` directory does not exist in repo → 500 on default request | — | Low (functional) | `fixed_app.py:325-352` | Fix (add dir + sample file, or default to existing file) |
+| F-07 | `app.secret_key` silently falls back to a random token → all sessions invalidated on restart; should log/warn and require env var in production | — | Low (robustness) | `fixed_app.py:37-48` | Improvement |
+| F-08 | No `Strict-Transport-Security` / HTTPS enforcement (relevant once deployed behind TLS) | CWE-319 | Low | `fixed_app.py:476-487` | Missing |
+| F-09 | Bandit residual LOW findings remain: B404 (subprocess import, line 16), B607 + B603 (partial path / untrusted input at line 394). Low severity; resolve with `shutil.which("ping")` + `# nosec B404` with justification | CWE-78 (informational) | Low | `fixed_app.py:16, 394` | Improvement |
+| F-10 | No real authorization model — `session["admin"] = False` is hardcoded; dashboard renders `admin` from session. Acceptable for a demo, but should be stated explicitly | — | Info | `fixed_app.py:267, 292` | Document |
 
 > Security controls **correctly present** in `fixed_app.py`: parameterized queries (login/search/
 > register), PBKDF2-HMAC-SHA256 (100k iters + salt), `hmac.compare_digest`, Flask signed sessions
