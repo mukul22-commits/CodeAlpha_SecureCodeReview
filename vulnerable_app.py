@@ -73,18 +73,6 @@ def home():
       <article class="card"><div class="card-icon">&#128230;</div><h3>Download</h3><p>Path traversal lets you read any file on disk.</p><a class="btn" href="/download">Open Download</a></article>
       <article class="card"><div class="card-icon">&#127760;</div><h3>Ping</h3><p>OS command injection through os.popen.</p><a class="btn" href="/ping">Open Ping</a></article>
     </section>
-    <section class="panel">
-      <h2>Known weaknesses in this file</h2>
-      <ul class="check-list">
-        <li>&#10060; SQL injection &mdash; login, search, register</li>
-        <li>&#10060; Reflected XSS &mdash; raw HTML output</li>
-        <li>&#10060; Unsalted MD5 password hashing</li>
-        <li>&#10060; Pickle deserialization from a cookie</li>
-        <li>&#10060; Path traversal in /download</li>
-        <li>&#10060; Command injection in /ping</li>
-        <li>&#10060; Hardcoded secrets and debug mode exposed</li>
-      </ul>
-    </section>
     """)
 
 @app.route("/login", methods=["GET", "POST"])
@@ -167,7 +155,7 @@ def search():
 @app.route("/download")
 def download():
     # VULN 6: CWE-22 path traversal
-    path = request.args.get("file", "readme.txt")
+    path = request.args.get("file", "files/readme.txt")
     try:
         with open(path, "r") as f:
             content = f.read()
@@ -176,7 +164,7 @@ def download():
           <span class="eyebrow">Vulnerable baseline</span>
           <h1>Download</h1>
           <form method="get" class="form-row">
-            <input type="text" name="file" value="{path}" placeholder="readme.txt" autofocus>
+            <input type="text" name="file" value="{path}" placeholder="files/readme.txt" autofocus>
             <button type="submit" class="btn">Download</button>
           </form>
           <pre class="preview">{content}</pre>
@@ -189,7 +177,7 @@ def download():
           <span class="eyebrow">Vulnerable baseline</span>
           <h1>Download</h1>
           <form method="get" class="form-row">
-            <input type="text" name="file" value="{path}" placeholder="readme.txt" autofocus>
+            <input type="text" name="file" value="{path}" placeholder="files/readme.txt" autofocus>
             <button type="submit" class="btn">Download</button>
           </form>
           <div class="alert alert-error">Error: {e}</div>
