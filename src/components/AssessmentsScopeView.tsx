@@ -129,6 +129,29 @@ export const AssessmentsScopeView: React.FC<AssessmentsScopeViewProps> = ({
     }
   };
 
+  const handleContextChange = async (
+    id: string,
+    field: 'asset_criticality' | 'exposure_context',
+    value: string
+  ) => {
+    setError('');
+    setMessage('');
+    try {
+      const current = assessments.find((a) => a.id === id);
+      await api.request(`/api/assessments/${encodeURIComponent(id)}/context`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          asset_criticality: field === 'asset_criticality' ? value : current?.asset_criticality || '',
+          exposure_context: field === 'exposure_context' ? value : current?.exposure_context || '',
+        }),
+      });
+      setMessage(`Updated risk context for ${id}.`);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update context');
+    }
+  };
+
   const handleAddRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedId) return;
@@ -278,6 +301,7 @@ export const AssessmentsScopeView: React.FC<AssessmentsScopeViewProps> = ({
                     <th className="py-3 px-4 font-medium">ID</th>
                     <th className="py-3 px-4 font-medium">Assessment & Target</th>
                     <th className="py-3 px-4 font-medium">Owner / Assessor</th>
+                    <th className="py-3 px-4 font-medium">Risk Context (Crit / Exposure)</th>
                     <th className="py-3 px-4 font-medium">Authorization</th>
                     <th className="py-3 px-4 font-medium">Expires</th>
                     <th className="py-3 px-4 font-medium text-right">Actions</th>
@@ -294,6 +318,41 @@ export const AssessmentsScopeView: React.FC<AssessmentsScopeViewProps> = ({
                       <td className="py-3 px-4 text-slate-300">
                         <div>{a.target_owner}</div>
                         <div className="text-slate-500">Assessor: {a.assessor}</div>
+                      </td>
+                      <td className="py-3 px-4">
+                        {canEdit ? (
+                          <div className="flex flex-col gap-1.5 min-w-[160px]">
+                            <select
+                              aria-label={`Asset criticality for ${a.id}`}
+                              value={a.asset_criticality || ''}
+                              onChange={(e) => handleContextChange(a.id, 'asset_criticality', e.target.value)}
+                              className="bg-[#0B1120] border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200"
+                            >
+                              <option value="">Criticality: Unconfigured</option>
+                              <option value="Critical">Critical</option>
+                              <option value="High">High</option>
+                              <option value="Medium">Medium</option>
+                              <option value="Low">Low</option>
+                            </select>
+                            <select
+                              aria-label={`Exposure context for ${a.id}`}
+                              value={a.exposure_context || ''}
+                              onChange={(e) => handleContextChange(a.id, 'exposure_context', e.target.value)}
+                              className="bg-[#0B1120] border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200"
+                            >
+                              <option value="">Exposure: Unconfigured</option>
+                              <option value="Internet-Facing">Internet-Facing</option>
+                              <option value="Partner API">Partner API</option>
+                              <option value="Internal">Internal</option>
+                              <option value="Isolated Lab">Isolated Lab</option>
+                            </select>
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-300 space-y-0.5">
+                            <div>Crit: {a.asset_criticality || 'Unconfigured'}</div>
+                            <div className="text-slate-500">Exp: {a.exposure_context || 'Unconfigured'}</div>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         {canEdit ? (

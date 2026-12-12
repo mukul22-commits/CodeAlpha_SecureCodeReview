@@ -161,10 +161,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return scans.filter((s) => !s.assessment_id || s.assessment_id === selectedAssessmentId);
   }, [data, selectedAssessmentId]);
 
+  const scopedAuditLogs = useMemo<AuditLogEntry[]>(() => {
+    if (selectedAssessmentId === 'ALL') return auditLogs;
+    const findingIds = new Set(scopedFindings.map((f) => f.id));
+    return auditLogs.filter(
+      (log) =>
+        log.resource_id === selectedAssessmentId ||
+        findingIds.has(log.resource_id) ||
+        (log.details || '').includes(selectedAssessmentId)
+    );
+  }, [auditLogs, selectedAssessmentId, scopedFindings]);
+
   const metrics = useMemo(() => {
     const totalAssessments = scopedAssessments.length;
-    const authorizedAssessments = scopedAssessments.filter((a) =>
-      ['Authorized', 'In Progress', 'Completed'].includes(a.authorization_status)
+    const authorizedAssessments = scopedAssessments.filter(
+      (a) => ['Authorized', 'In Progress', 'Completed'].includes(a.authorization_status) || Boolean(a.authorized_at)
     ).length;
     const completedAssessments = scopedAssessments.filter(
       (a) => a.status === 'Completed' || a.authorization_status === 'Completed'
@@ -223,10 +234,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         }
       }
 
-      if (['New', 'Needs Review'].includes(f.validation_status)) {
+      if (['New', 'Needs Review', 'Triaged'].includes(f.validation_status)) {
         pendingValidation += 1;
       }
-      if (f.validation_status === 'Fixed') {
+      if (['Fixed', 'Retest Requested'].includes(f.validation_status)) {
         retestPending += 1;
       }
     }
@@ -1218,11 +1229,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </button>
             </div>
 
-            {auditLogs.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6">No audit events recorded yet.</p>
+            {scopedAuditLogs.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6">
+                {selectedAssessmentId === 'ALL'
+                  ? 'No audit events recorded yet.'
+                  : `No audit events recorded for ${selectedAssessmentId} yet.`}
+              </p>
             ) : (
               <div className="divide-y divide-slate-800/70">
-                {auditLogs.slice(0, 7).map((log) => (
+                {scopedAuditLogs.slice(0, 7).map((log) => (
                   <div key={log.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">

@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Archive,
+  BarChart3,
   ChevronRight,
   ClipboardList,
   Code2,
+  Cpu,
   FileText,
   FolderLock,
+  GitCompare,
   Globe,
   History,
   LayoutDashboard,
@@ -14,24 +17,45 @@ import {
   Menu,
   Package,
   RefreshCw,
+  Search,
   Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Target,
+  Workflow,
   X,
 } from 'lucide-react';
 import { api } from './api.ts';
 import { AdminLogsView } from './components/AdminLogsView.tsx';
 import { ApiEvidenceReportsView } from './components/ApiEvidenceReportsView.tsx';
+import { AssessmentCompareView } from './components/AssessmentCompareView.tsx';
 import { AssessmentsScopeView } from './components/AssessmentsScopeView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
+import { ExecutiveAnalyticsView } from './components/ExecutiveAnalyticsView.tsx';
 import { FindingsView } from './components/FindingsView.tsx';
+import { LifecycleManagementView } from './components/LifecycleManagementView.tsx';
 import { OverviewView } from './components/OverviewView.tsx';
+import { RiskIntelligenceView } from './components/RiskIntelligenceView.tsx';
+import { ScannerIntelligenceView } from './components/ScannerIntelligenceView.tsx';
 import { ScannersView } from './components/ScannersView.tsx';
-import type { Assessment, AuditLogEntry, AuthUser, DoctorReport, Finding, OverviewData } from './types.ts';
+import type {
+  Assessment,
+  AuditLogEntry,
+  AuthUser,
+  DoctorReport,
+  Finding,
+  GlobalSearchResponse,
+  OverviewData,
+} from './types.ts';
 
 type NavTab =
   | 'overview'
+  | 'risk-intel'
+  | 'compare'
+  | 'lifecycle'
+  | 'scanner-intel'
+  | 'analytics'
   | 'assessments'
   | 'scope'
   | 'findings'
@@ -52,8 +76,15 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    group: 'Command',
-    items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }],
+    group: 'Command & Intelligence',
+    items: [
+      { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
+      { id: 'risk-intel', label: 'Risk Intelligence', icon: Target },
+      { id: 'compare', label: 'Assessment Compare', icon: GitCompare },
+      { id: 'lifecycle', label: 'Lifecycle & SLA', icon: Workflow },
+      { id: 'scanner-intel', label: 'Scanner Intelligence', icon: Cpu },
+      { id: 'analytics', label: 'Executive Analytics', icon: BarChart3 },
+    ],
   },
   {
     group: 'Assessments & Triage',
@@ -91,7 +122,13 @@ export const App: React.FC = () => {
   const [adminClaimed, setAdminClaimed] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [focusFindingId, setFocusFindingId] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Global Quick Search
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<GlobalSearchResponse | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [assessments, setAssessments] = useState<Assessment[]>([]);
@@ -141,6 +178,24 @@ export const App: React.FC = () => {
       refreshWorkspace();
     }
   }, [user, refreshWorkspace]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!user || q.length < 2) {
+      setSearchResults(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api
+        .request<GlobalSearchResponse>(`/api/search?q=${encodeURIComponent(q)}`)
+        .then((res) => {
+          setSearchResults(res);
+          setSearchOpen(true);
+        })
+        .catch(() => setSearchResults(null));
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [searchQuery, user]);
 
   const handleAuthenticated = (token: string, nextUser: AuthUser) => {
     api.setToken(token);
@@ -274,9 +329,9 @@ export const App: React.FC = () => {
 
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 px-6 border-b border-slate-800/80 bg-[#0B1120]/90 backdrop-blur-xs sticky top-0 z-20 flex items-center justify-between gap-8">
+        <header className="h-14 px-4 lg:px-6 border-b border-slate-800/80 bg-[#0B1120]/90 backdrop-blur-xs sticky top-0 z-20 flex items-center justify-between gap-3 lg:gap-6">
           {/* Zone 1: Breadcrumb context */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -294,40 +349,162 @@ export const App: React.FC = () => {
                 AuditPro
               </button>
               <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-              <span className="text-slate-100 font-medium truncate">{currentNav.label}</span>
+              <span className="text-slate-100 font-medium truncate max-w-[120px] sm:max-w-none">{currentNav.label}</span>
             </nav>
           </div>
 
-          {/* Zone 2: Utility / Operator Metadata */}
-          <div className="hidden md:flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap shrink-0">
-            <span>{user.username}</span>
-            <span aria-hidden="true" className="text-slate-700">·</span>
-            <span className="text-slate-300">{user.role}</span>
+          {/* Zone 2: Global Search across Assessments, Findings, Scans & Evidence */}
+          <div className="relative flex-1 max-w-md hidden sm:block">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
+            <input
+              type="search"
+              aria-label="Global workspace search"
+              value={searchQuery}
+              onFocus={() => {
+                if (searchResults) setSearchOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setSearchOpen(false);
+                }
+              }}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (e.target.value.trim().length < 2) setSearchOpen(false);
+              }}
+              placeholder="Search findings, CWEs, assessments, scans..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#070B14] border border-slate-800 focus:border-cyan-500/60 focus:outline-none rounded-md text-slate-100 placeholder:text-slate-500"
+            />
+            {searchOpen && searchResults && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-[#0F172A] border border-slate-700 rounded-lg shadow-2xl z-50 max-h-96 overflow-y-auto p-2 text-xs space-y-2">
+                <div className="flex items-center justify-between px-2 py-1 border-b border-slate-800 text-[11px] text-slate-400">
+                  <span>Results for &ldquo;{searchResults.query}&rdquo;</span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(false)}
+                    className="text-slate-400 hover:text-slate-100 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                {searchResults.assessments.length === 0 &&
+                searchResults.findings.length === 0 &&
+                searchResults.scans.length === 0 &&
+                searchResults.evidence.length === 0 ? (
+                  <div className="p-3 text-center text-slate-500">No matching records in SQLite workspace.</div>
+                ) : (
+                  <>
+                    {searchResults.findings.length > 0 && (
+                      <div>
+                        <div className="px-2 py-1 text-[10px] font-mono uppercase text-cyan-400">Findings</div>
+                        {searchResults.findings.map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => {
+                              setFocusFindingId(f.id);
+                              setActiveTab('findings');
+                              setSearchOpen(false);
+                            }}
+                            className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800/70 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="truncate text-slate-100">{f.title}</span>
+                            <span className="font-mono text-[11px] text-slate-400 shrink-0">
+                              {f.id} · {f.cwe_id}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {searchResults.assessments.length > 0 && (
+                      <div>
+                        <div className="px-2 py-1 text-[10px] font-mono uppercase text-cyan-400">Assessments</div>
+                        {searchResults.assessments.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('assessments');
+                              setSearchOpen(false);
+                            }}
+                            className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800/70 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="truncate text-slate-100">{a.name}</span>
+                            <span className="font-mono text-[11px] text-slate-400 shrink-0">{a.id}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {searchResults.scans.length > 0 && (
+                      <div>
+                        <div className="px-2 py-1 text-[10px] font-mono uppercase text-cyan-400">Scan Jobs</div>
+                        {searchResults.scans.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('scanner-intel');
+                              setSearchOpen(false);
+                            }}
+                            className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800/70 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="truncate text-slate-100">{s.scanner} · {s.target}</span>
+                            <span className="font-mono text-[11px] text-slate-400 shrink-0">{s.id}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {searchResults.evidence.length > 0 && (
+                      <div>
+                        <div className="px-2 py-1 text-[10px] font-mono uppercase text-cyan-400">Evidence Vault</div>
+                        {searchResults.evidence.map((ev) => (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('evidence');
+                              setSearchOpen(false);
+                            }}
+                            className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-800/70 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="truncate text-slate-100">{ev.title}</span>
+                            <span className="font-mono text-[11px] text-slate-400 shrink-0">{ev.id}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Zone 3: Primary Header Action */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden xl:inline text-xs text-slate-400 mr-1">
+              {user.username} · <span className="text-slate-300">{user.role}</span>
+            </span>
             <button
               type="button"
               onClick={refreshWorkspace}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Sync Data
+              <span className="hidden sm:inline">Sync Data</span>
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Sign Out
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-5 lg:p-6 max-w-[1400px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-5 lg:p-6 max-w-[1400px] w-full mx-auto">
           {activeTab === 'overview' && (
             <OverviewView
               data={overview}
@@ -342,6 +519,24 @@ export const App: React.FC = () => {
               onNavigate={(t) => setActiveTab(t as NavTab)}
             />
           )}
+          {activeTab === 'risk-intel' && (
+            <RiskIntelligenceView
+              assessments={assessments}
+              onInspectFinding={(fid) => {
+                setFocusFindingId(fid);
+                setActiveTab('findings');
+              }}
+              onNavigate={(t) => setActiveTab(t as NavTab)}
+            />
+          )}
+          {activeTab === 'compare' && <AssessmentCompareView assessments={assessments} />}
+          {activeTab === 'lifecycle' && (
+            <LifecycleManagementView user={user} assessments={assessments} onRefresh={refreshWorkspace} />
+          )}
+          {activeTab === 'scanner-intel' && (
+            <ScannerIntelligenceView assessments={assessments} onNavigate={(t) => setActiveTab(t as NavTab)} />
+          )}
+          {activeTab === 'analytics' && <ExecutiveAnalyticsView />}
           {(activeTab === 'assessments' || activeTab === 'scope') && (
             <AssessmentsScopeView
               mode={activeTab}
@@ -355,6 +550,7 @@ export const App: React.FC = () => {
               user={user}
               assessments={assessments}
               findings={findings}
+              initialSelectedId={focusFindingId}
               onRefresh={refreshWorkspace}
             />
           )}

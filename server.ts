@@ -5,6 +5,16 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import {
+  ALL_LIFECYCLE_STATUSES,
+  buildExecutiveAnalytics,
+  buildLifecycleOverview,
+  buildRiskIntelligence,
+  buildScannerIntelligence,
+  compareAssessments,
+  type DoctorPayload,
+  type FindingRow,
+} from './server/v12_intelligence.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,6 +66,8 @@ CREATE TABLE IF NOT EXISTS assessments (
     expires_at TEXT NOT NULL,
     testing_window TEXT NOT NULL,
     permitted_methods TEXT NOT NULL,
+    asset_criticality TEXT NOT NULL DEFAULT '',
+    exposure_context TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -116,10 +128,22 @@ CREATE TABLE IF NOT EXISTS findings (
     confidence TEXT NOT NULL CHECK(confidence IN ('High', 'Medium', 'Low')),
     validation_status TEXT NOT NULL DEFAULT 'New'
         CHECK(validation_status IN (
-            'New', 'Needs Review', 'Confirmed', 'Remediation Required',
-            'Fixed', 'Retested', 'False Positive', 'Accepted Risk'
+            'New', 'Triaged', 'Needs Review', 'Confirmed', 'Assigned', 'In Progress',
+            'Remediation Required', 'Fixed', 'Retest Requested', 'Retested',
+            'False Positive', 'Accepted Risk'
         )),
     retest_status TEXT NOT NULL DEFAULT 'Not Retested',
+    assigned_to TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',
+    remediation_notes TEXT NOT NULL DEFAULT '',
+    retest_requested_by TEXT NOT NULL DEFAULT '',
+    retest_requested_at TEXT NOT NULL DEFAULT '',
+    retest_result TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '',
+    verified_at TEXT NOT NULL DEFAULT '',
+    risk_acceptance_reason TEXT NOT NULL DEFAULT '',
+    risk_accepted_by TEXT NOT NULL DEFAULT '',
+    risk_accepted_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
@@ -212,6 +236,125 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TEXT NOT NULL
 );
 `);
+
+function migrateDatabaseSchema(): void {
+  const asmCols = new Set(
+    (db.prepare('PRAGMA table_info(assessments)').all() as Array<{ name: string }>).map((r) => r.name)
+  );
+  if (!asmCols.has('asset_criticality')) {
+    db.exec("ALTER TABLE assessments ADD COLUMN asset_criticality TEXT NOT NULL DEFAULT ''");
+  }
+  if (!asmCols.has('exposure_context')) {
+    db.exec("ALTER TABLE assessments ADD COLUMN exposure_context TEXT NOT NULL DEFAULT ''");
+  }
+
+  const tblRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='findings'")
+    .get() as { sql?: string } | undefined;
+  if (tblRow?.sql && !tblRow.sql.includes("'Triaged'")) {
+    const existingCols = new Set(
+      (db.prepare('PRAGMA table_info(findings)').all() as Array<{ name: string }>).map((r) => r.name)
+    );
+    const newColDefaults: Array<[string, string]> = [
+      ['assigned_to', "''"],
+      ['due_date', "''"],
+      ['remediation_notes', "''"],
+      ['retest_requested_by', "''"],
+      ['retest_requested_at', "''"],
+      ['retest_result', "''"],
+      ['verified_by', "''"],
+      ['verified_at', "''"],
+      ['risk_acceptance_reason', "''"],
+      ['risk_accepted_by', "''"],
+      ['risk_accepted_at', "''"],
+    ];
+    const baseCols = [
+      'id', 'assessment_id', 'scan_job_id', 'fingerprint', 'title', 'category', 'description',
+      'severity', 'cvss_version', 'cvss_score', 'cvss_vector', 'scoring_rationale',
+      'cwe_id', 'cwe_name', 'owasp_id', 'owasp_name', 'owasp_version',
+      'affected_location', 'affected_parameter', 'evidence_summary', 'impact', 'remediation',
+      'reproduction_steps', 'references_json', 'discovery_source', 'confidence',
+      'validation_status', 'retest_status',
+      ...newColDefaults.map(([c]) => c),
+      'created_at', 'updated_at',
+    ];
+    const defaultsMap = new Map(newColDefaults);
+    const selectExprs = baseCols.map((col) => (existingCols.has(col) ? col : `${defaultsMap.get(col) || "''"} AS ${col}`));
+
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.exec(`
+        CREATE TABLE findings_v12_tmp (
+            id TEXT PRIMARY KEY,
+            assessment_id TEXT NOT NULL,
+            scan_job_id TEXT DEFAULT '',
+            fingerprint TEXT NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            description TEXT NOT NULL,
+            severity TEXT NOT NULL CHECK(severity IN ('Critical', 'High', 'Medium', 'Low', 'Informational')),
+            cvss_version TEXT NOT NULL DEFAULT '4.0',
+            cvss_score REAL NOT NULL,
+            cvss_vector TEXT NOT NULL,
+            scoring_rationale TEXT NOT NULL,
+            cwe_id TEXT NOT NULL,
+            cwe_name TEXT NOT NULL,
+            owasp_id TEXT NOT NULL,
+            owasp_name TEXT NOT NULL,
+            owasp_version TEXT NOT NULL DEFAULT '2025',
+            affected_location TEXT NOT NULL,
+            affected_parameter TEXT DEFAULT '',
+            evidence_summary TEXT NOT NULL,
+            impact TEXT NOT NULL,
+            remediation TEXT NOT NULL,
+            reproduction_steps TEXT DEFAULT '',
+            references_json TEXT NOT NULL DEFAULT '[]',
+            discovery_source TEXT NOT NULL,
+            confidence TEXT NOT NULL CHECK(confidence IN ('High', 'Medium', 'Low')),
+            validation_status TEXT NOT NULL DEFAULT 'New'
+                CHECK(validation_status IN (
+                    'New', 'Triaged', 'Needs Review', 'Confirmed', 'Assigned', 'In Progress',
+                    'Remediation Required', 'Fixed', 'Retest Requested', 'Retested',
+                    'False Positive', 'Accepted Risk'
+                )),
+            retest_status TEXT NOT NULL DEFAULT 'Not Retested',
+            assigned_to TEXT NOT NULL DEFAULT '',
+            due_date TEXT NOT NULL DEFAULT '',
+            remediation_notes TEXT NOT NULL DEFAULT '',
+            retest_requested_by TEXT NOT NULL DEFAULT '',
+            retest_requested_at TEXT NOT NULL DEFAULT '',
+            retest_result TEXT NOT NULL DEFAULT '',
+            verified_by TEXT NOT NULL DEFAULT '',
+            verified_at TEXT NOT NULL DEFAULT '',
+            risk_acceptance_reason TEXT NOT NULL DEFAULT '',
+            risk_accepted_by TEXT NOT NULL DEFAULT '',
+            risk_accepted_at TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
+        );
+      `);
+      db.exec(`INSERT INTO findings_v12_tmp (${baseCols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM findings`);
+      db.exec('DROP TABLE findings');
+      db.exec('ALTER TABLE findings_v12_tmp RENAME TO findings');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_findings_assessment ON findings(assessment_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_findings_fingerprint ON findings(assessment_id, fingerprint)');
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+}
+
+migrateDatabaseSchema();
 
 // ---------------------------------------------------------------------------
 // Helpers: Python CLI runner, Crypto, Redaction, Validation, Audit Logging
@@ -738,9 +881,12 @@ app.patch('/api/users/:username/role', requireAuth(['Admin']), (req: AuthedReque
 // ---------------------------------------------------------------------------
 
 app.get('/api/overview', requireAuth(), (_req: Request, res: Response) => {
-  const assessments = db.prepare('SELECT authorization_status, status FROM assessments').all() as Array<{
+  const assessments = db
+    .prepare('SELECT authorization_status, status, authorized_at FROM assessments')
+    .all() as Array<{
     authorization_status: string;
     status: string;
+    authorized_at: string;
   }>;
   const findings = db
     .prepare('SELECT severity, category, owasp_id, owasp_name, validation_status, retest_status, cvss_score FROM findings')
@@ -764,12 +910,19 @@ app.get('/api/overview', requireAuth(), (_req: Request, res: Response) => {
   const owaspCounts: Record<string, number> = {};
   const statusCounts: Record<string, number> = {};
 
+  let openFindingsCount = 0;
+  let openCvssSum = 0;
+
   for (const f of findings) {
     severityCounts[f.severity] = (severityCounts[f.severity] || 0) + 1;
     categoryCounts[f.category] = (categoryCounts[f.category] || 0) + 1;
     const owaspKey = `${f.owasp_id} ${f.owasp_name}`;
     owaspCounts[owaspKey] = (owaspCounts[owaspKey] || 0) + 1;
     statusCounts[f.validation_status] = (statusCounts[f.validation_status] || 0) + 1;
+    if (!['Fixed', 'Retested', 'False Positive', 'Accepted Risk'].includes(f.validation_status)) {
+      openFindingsCount += 1;
+      openCvssSum += Number(f.cvss_score || 0);
+    }
   }
 
   const assessmentStatusCounts: Record<string, number> = {};
@@ -777,17 +930,28 @@ app.get('/api/overview', requireAuth(), (_req: Request, res: Response) => {
     assessmentStatusCounts[a.authorization_status] = (assessmentStatusCounts[a.authorization_status] || 0) + 1;
   }
 
+  const authorizedAssessments = assessments.filter(
+    (a) => ['Authorized', 'In Progress', 'Completed'].includes(a.authorization_status) || Boolean(a.authorized_at)
+  ).length;
+  const completedAssessments = assessments.filter(
+    (a) => a.status === 'Completed' || a.authorization_status === 'Completed'
+  ).length;
+  const fixedVulnerabilities = findings.filter((f) => ['Fixed', 'Retested'].includes(f.validation_status)).length;
+
   res.json({
     metrics: {
       totalAssessments: assessments.length,
-      authorizedAssessments: assessments.filter((a) => ['Authorized', 'In Progress'].includes(a.authorization_status)).length,
-      completedAssessments: assessments.filter((a) => a.authorization_status === 'Completed').length,
+      authorizedAssessments,
+      completedAssessments,
       totalFindings: findings.length,
+      openFindings: openFindingsCount,
+      meanOpenCvss: openFindingsCount > 0 ? Number((openCvssSum / openFindingsCount).toFixed(1)) : 0,
+      remediationRatePct: findings.length > 0 ? Math.round((fixedVulnerabilities / findings.length) * 100) : 0,
       criticalFindings: severityCounts.Critical,
       highFindings: severityCounts.High,
-      pendingValidation: findings.filter((f) => ['New', 'Needs Review'].includes(f.validation_status)).length,
-      fixedVulnerabilities: findings.filter((f) => ['Fixed', 'Retested'].includes(f.validation_status)).length,
-      retestPending: findings.filter((f) => f.validation_status === 'Fixed').length,
+      pendingValidation: findings.filter((f) => ['New', 'Needs Review', 'Triaged'].includes(f.validation_status)).length,
+      fixedVulnerabilities,
+      retestPending: findings.filter((f) => ['Fixed', 'Retest Requested'].includes(f.validation_status)).length,
     },
     charts: {
       severityCounts,
@@ -797,6 +961,35 @@ app.get('/api/overview', requireAuth(), (_req: Request, res: Response) => {
       assessmentStatusCounts,
       recentScans: scanJobs,
     },
+  });
+});
+
+app.get('/api/search', requireAuth(), (req: Request, res: Response) => {
+  const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (!rawQ || rawQ.length < 2) {
+    res.json({ query: rawQ, assessments: [], findings: [], scans: [], evidence: [] });
+    return;
+  }
+  const like = `%${rawQ.slice(0, 80)}%`;
+  const assessments = db
+    .prepare('SELECT id, name, target_name, target_url, authorization_status FROM assessments WHERE id LIKE ? OR name LIKE ? OR target_name LIKE ? OR target_url LIKE ? LIMIT 6')
+    .all(like, like, like, like);
+  const findings = db
+    .prepare('SELECT id, assessment_id, title, severity, cvss_score, cwe_id, validation_status FROM findings WHERE id LIKE ? OR title LIKE ? OR cwe_id LIKE ? OR affected_location LIKE ? LIMIT 10')
+    .all(like, like, like, like);
+  const scans = db
+    .prepare('SELECT id, assessment_id, scanner, status, target, started_at FROM scan_jobs WHERE id LIKE ? OR scanner LIKE ? OR target LIKE ? LIMIT 5')
+    .all(like, like, like);
+  const evidence = db
+    .prepare('SELECT id, assessment_id, finding_id, title, filename FROM evidence_items WHERE id LIKE ? OR title LIKE ? OR filename LIKE ? LIMIT 5')
+    .all(like, like, like);
+
+  res.json({
+    query: rawQ,
+    assessments,
+    findings,
+    scans,
+    evidence,
   });
 });
 
@@ -890,6 +1083,36 @@ app.patch('/api/assessments/:id', requireAuth(['Admin', 'Tester']), (req: Authed
   }
   logAudit(req.user!.username, req.user!.role, 'UPDATE_ASSESSMENT_STATUS', 'assessment', id, `Changed status to ${status}`, getClientIp(req));
   res.json({ ok: true });
+});
+
+app.patch('/api/assessments/:id/context', requireAuth(['Admin', 'Tester']), (req: AuthedRequest, res: Response) => {
+  const id = String(req.params.id);
+  const critRaw = typeof req.body?.asset_criticality === 'string' ? req.body.asset_criticality.trim() : '';
+  const expRaw = typeof req.body?.exposure_context === 'string' ? req.body.exposure_context.trim() : '';
+  const validCrit = ['', 'Critical', 'High', 'Medium', 'Low'];
+  const validExp = ['', 'Internet-Facing', 'Partner API', 'Internal', 'Isolated Lab'];
+  if (!validCrit.includes(critRaw) || !validExp.includes(expRaw)) {
+    res.status(400).json({ error: 'Invalid asset_criticality or exposure_context value' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const info = db
+    .prepare('UPDATE assessments SET asset_criticality = ?, exposure_context = ?, updated_at = ? WHERE id = ?')
+    .run(critRaw, expRaw, now, id);
+  if (info.changes === 0) {
+    res.status(404).json({ error: 'Assessment not found' });
+    return;
+  }
+  logAudit(
+    req.user!.username,
+    req.user!.role,
+    'UPDATE_ASSESSMENT_CONTEXT',
+    'assessment',
+    id,
+    `criticality=${critRaw || 'Unconfigured'}, exposure=${expRaw || 'Unconfigured'}`,
+    getClientIp(req)
+  );
+  res.json({ ok: true, asset_criticality: critRaw, exposure_context: expRaw });
 });
 
 app.get('/api/scope/:assessmentId', requireAuth(), (req: Request, res: Response) => {
@@ -1058,9 +1281,7 @@ app.get('/api/findings/:id', requireAuth(), (req: Request, res: Response) => {
 
 app.patch('/api/findings/:id', requireAuth(['Admin', 'Tester']), (req: AuthedRequest, res: Response) => {
   const id = String(req.params.id);
-  const row = db.prepare('SELECT * FROM findings WHERE id = ?').get(id) as
-    | { validation_status: string; severity: string; retest_status: string }
-    | undefined;
+  const row = db.prepare('SELECT * FROM findings WHERE id = ?').get(id) as unknown as FindingRow | undefined;
   if (!row) {
     res.status(404).json({ error: 'Finding not found' });
     return;
@@ -1070,7 +1291,7 @@ app.patch('/api/findings/:id', requireAuth(['Admin', 'Tester']), (req: AuthedReq
   const newSeverity = req.body?.severity;
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
 
-  const validStatuses = ['New', 'Needs Review', 'Confirmed', 'Remediation Required', 'Fixed', 'Retested', 'False Positive', 'Accepted Risk'];
+  const validStatuses = ALL_LIFECYCLE_STATUSES as readonly string[];
   const validSeverities = ['Critical', 'High', 'Medium', 'Low', 'Informational'];
 
   if (newStatus && !validStatuses.includes(newStatus)) {
@@ -1080,6 +1301,16 @@ app.patch('/api/findings/:id', requireAuth(['Admin', 'Tester']), (req: AuthedReq
   if (newSeverity && !validSeverities.includes(newSeverity)) {
     res.status(400).json({ error: 'Invalid severity' });
     return;
+  }
+  if (newStatus === 'Accepted Risk') {
+    if (req.user!.role !== 'Admin') {
+      res.status(403).json({ error: 'Only Admin users can approve Accepted Risk status' });
+      return;
+    }
+    if (reason.length < 10) {
+      res.status(400).json({ error: 'Accepted Risk requires a justification reason of at least 10 characters' });
+      return;
+    }
   }
 
   const now = new Date().toISOString();
@@ -1098,16 +1329,175 @@ app.patch('/api/findings/:id', requireAuth(['Admin', 'Tester']), (req: AuthedReq
     ).run(id, req.user!.username, 'severity', row.severity, finalSeverity, reason || 'Manual severity override', now);
   }
 
-  db.prepare('UPDATE findings SET validation_status = ?, severity = ?, retest_status = ?, updated_at = ? WHERE id = ?').run(
-    finalStatus,
-    finalSeverity,
-    finalRetest,
-    now,
-    id
-  );
+  const acceptedBy = finalStatus === 'Accepted Risk' ? req.user!.username : row.risk_accepted_by;
+  const acceptedAt = finalStatus === 'Accepted Risk' ? now : row.risk_accepted_at;
+  const acceptedReason = finalStatus === 'Accepted Risk' ? reason : row.risk_acceptance_reason;
+  const verifiedBy = finalStatus === 'Retested' ? req.user!.username : row.verified_by;
+  const verifiedAt = finalStatus === 'Retested' ? now : row.verified_at;
+
+  db.prepare(
+    `UPDATE findings
+     SET validation_status = ?, severity = ?, retest_status = ?,
+         risk_accepted_by = ?, risk_accepted_at = ?, risk_acceptance_reason = ?,
+         verified_by = ?, verified_at = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(finalStatus, finalSeverity, finalRetest, acceptedBy, acceptedAt, acceptedReason, verifiedBy, verifiedAt, now, id);
 
   logAudit(req.user!.username, req.user!.role, 'UPDATE_FINDING', 'finding', id, `status=${finalStatus}, severity=${finalSeverity}`, getClientIp(req));
   res.json({ ok: true });
+});
+
+app.patch('/api/findings/:id/lifecycle', requireAuth(['Admin', 'Tester']), (req: AuthedRequest, res: Response) => {
+  const id = String(req.params.id);
+  const row = db.prepare('SELECT * FROM findings WHERE id = ?').get(id) as unknown as FindingRow | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Finding not found' });
+    return;
+  }
+
+  const body = req.body || {};
+  const nextStatus = typeof body.validation_status === 'string' ? body.validation_status.trim() : row.validation_status;
+  const assignedTo = typeof body.assigned_to === 'string' ? body.assigned_to.trim() : row.assigned_to;
+  const dueDate = typeof body.due_date === 'string' ? body.due_date.trim() : row.due_date;
+  const remediationNotes = typeof body.remediation_notes === 'string' ? body.remediation_notes.trim().slice(0, 2000) : row.remediation_notes;
+  const retestResult = typeof body.retest_result === 'string' ? body.retest_result.trim() : '';
+  const riskReason = typeof body.risk_acceptance_reason === 'string' ? body.risk_acceptance_reason.trim().slice(0, 1000) : '';
+  const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+
+  if (!(ALL_LIFECYCLE_STATUSES as readonly string[]).includes(nextStatus)) {
+    res.status(400).json({ error: 'Invalid lifecycle validation_status' });
+    return;
+  }
+  if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+    res.status(400).json({ error: 'due_date must use YYYY-MM-DD format' });
+    return;
+  }
+  if (assignedTo) {
+    const userRow = db.prepare('SELECT username FROM users WHERE username = ?').get(assignedTo);
+    if (!userRow) {
+      res.status(400).json({ error: `Assignee '${assignedTo}' is not a registered user` });
+      return;
+    }
+  }
+  if (nextStatus === 'Accepted Risk') {
+    if (req.user!.role !== 'Admin') {
+      res.status(403).json({ error: 'Only Admin users can approve Accepted Risk exceptions' });
+      return;
+    }
+    if (riskReason.length < 10) {
+      res.status(400).json({ error: 'Risk acceptance requires justification of at least 10 characters' });
+      return;
+    }
+  }
+  if (nextStatus === 'Fixed' && !remediationNotes && !row.remediation_notes) {
+    res.status(400).json({ error: 'Marking a finding Fixed requires remediation_notes documenting the fix' });
+    return;
+  }
+  const normalizedRetest =
+    retestResult === 'Passed'
+      ? 'Passed - Verified Fixed'
+      : retestResult === 'Failed'
+        ? 'Failed - Still Vulnerable'
+        : retestResult;
+
+  if (nextStatus === 'Retested' && !['Passed - Verified Fixed', 'Failed - Still Vulnerable'].includes(normalizedRetest)) {
+    res.status(400).json({ error: 'Retest verification requires retest_result ("Passed" or "Failed")' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  let effectiveStatus = nextStatus;
+  let effectiveRetestStatus = row.retest_status;
+  let retestRequestedBy = row.retest_requested_by;
+  let retestRequestedAt = row.retest_requested_at;
+  let finalRetestResult = row.retest_result;
+  let verifiedBy = row.verified_by;
+  let verifiedAt = row.verified_at;
+  let acceptedBy = row.risk_accepted_by;
+  let acceptedAt = row.risk_accepted_at;
+  let finalRiskReason = row.risk_acceptance_reason;
+
+  if (nextStatus === 'Retest Requested') {
+    retestRequestedBy = req.user!.username;
+    retestRequestedAt = now;
+    effectiveRetestStatus = 'Retest Requested';
+  } else if (nextStatus === 'Retested') {
+    verifiedBy = req.user!.username;
+    verifiedAt = now;
+    finalRetestResult = normalizedRetest;
+    if (normalizedRetest === 'Passed - Verified Fixed') {
+      effectiveStatus = 'Retested';
+      effectiveRetestStatus = 'Verified Fixed';
+    } else {
+      effectiveStatus = 'Remediation Required';
+      effectiveRetestStatus = 'Retest Failed - Reopened';
+    }
+  } else if (nextStatus === 'Accepted Risk') {
+    acceptedBy = req.user!.username;
+    acceptedAt = now;
+    finalRiskReason = riskReason;
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const recordChange = (field: string, oldVal: string, newVal: string, note: string) => {
+      if (oldVal !== newVal) {
+        db.prepare(
+          'INSERT INTO finding_history (finding_id, changed_by, field_name, old_value, new_value, reason, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(id, req.user!.username, field, oldVal, newVal, note, now);
+      }
+    };
+    recordChange('validation_status', row.validation_status, effectiveStatus, reason || retestResult || riskReason || remediationNotes);
+    recordChange('assigned_to', row.assigned_to, assignedTo, reason || 'Owner updated');
+    recordChange('due_date', row.due_date, dueDate, reason || 'SLA deadline updated');
+    if (remediationNotes && remediationNotes !== row.remediation_notes) {
+      recordChange('remediation_notes', row.remediation_notes, remediationNotes, reason || 'Remediation note logged');
+    }
+
+    db.prepare(
+      `UPDATE findings
+       SET validation_status = ?, retest_status = ?, assigned_to = ?, due_date = ?,
+           remediation_notes = ?, retest_requested_by = ?, retest_requested_at = ?,
+           retest_result = ?, verified_by = ?, verified_at = ?,
+           risk_acceptance_reason = ?, risk_accepted_by = ?, risk_accepted_at = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(
+      effectiveStatus,
+      effectiveRetestStatus,
+      assignedTo,
+      dueDate,
+      remediationNotes,
+      retestRequestedBy,
+      retestRequestedAt,
+      finalRetestResult,
+      verifiedBy,
+      verifiedAt,
+      finalRiskReason,
+      acceptedBy,
+      acceptedAt,
+      now,
+      id
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+
+  logAudit(
+    req.user!.username,
+    req.user!.role,
+    'LIFECYCLE_TRANSITION',
+    'finding',
+    id,
+    `status=${effectiveStatus}, assigned_to=${assignedTo || 'unassigned'}, due=${dueDate || 'none'}`,
+    getClientIp(req)
+  );
+  res.json({ ok: true, validation_status: effectiveStatus, retest_status: effectiveRetestStatus });
 });
 
 app.post('/api/findings/import-bandit-baseline', requireAuth(['Admin', 'Tester']), async (req: AuthedRequest, res: Response) => {
@@ -1603,6 +1993,82 @@ app.get('/api/audit-logs', requireAuth(), (req: AuthedRequest, res: Response) =>
     return;
   }
   res.json({ logs });
+});
+
+// ---------------------------------------------------------------------------
+// AuditPro v1.2 — Enterprise Security Intelligence Center APIs
+// ---------------------------------------------------------------------------
+
+app.get('/api/v12/risk-intelligence', requireAuth(), (req: Request, res: Response) => {
+  const assessmentId = typeof req.query.assessment_id === 'string' && req.query.assessment_id !== 'ALL'
+    ? req.query.assessment_id.trim()
+    : undefined;
+  if (assessmentId && !assessmentExists(assessmentId)) {
+    res.status(404).json({ error: 'Assessment not found' });
+    return;
+  }
+  res.json(buildRiskIntelligence(db, assessmentId));
+});
+
+app.get('/api/v12/compare', requireAuth(), (req: Request, res: Response) => {
+  const baselineId =
+    typeof req.query.baseline_id === 'string'
+      ? req.query.baseline_id.trim()
+      : typeof req.query.baselineId === 'string'
+        ? req.query.baselineId.trim()
+        : '';
+  const targetId =
+    typeof req.query.target_id === 'string'
+      ? req.query.target_id.trim()
+      : typeof req.query.targetId === 'string'
+        ? req.query.targetId.trim()
+        : '';
+  if (!baselineId || !targetId) {
+    res.status(400).json({ error: 'baseline_id and target_id query parameters are required' });
+    return;
+  }
+  const comparison = compareAssessments(db, baselineId, targetId);
+  if (!comparison) {
+    res.status(404).json({ error: 'One or both assessments were not found' });
+    return;
+  }
+  res.json(comparison);
+});
+
+app.get('/api/v12/lifecycle', requireAuth(), (req: Request, res: Response) => {
+  const assessmentId = typeof req.query.assessment_id === 'string' && req.query.assessment_id !== 'ALL'
+    ? req.query.assessment_id.trim()
+    : undefined;
+  if (assessmentId && !assessmentExists(assessmentId)) {
+    res.status(404).json({ error: 'Assessment not found' });
+    return;
+  }
+  res.json(buildLifecycleOverview(db, assessmentId));
+});
+
+app.get('/api/v12/scanners', requireAuth(), async (req: Request, res: Response) => {
+  const assessmentId = typeof req.query.assessment_id === 'string' && req.query.assessment_id !== 'ALL'
+    ? req.query.assessment_id.trim()
+    : undefined;
+  if (assessmentId && !assessmentExists(assessmentId)) {
+    res.status(404).json({ error: 'Assessment not found' });
+    return;
+  }
+  const docCli = await runPythonCli(['doctor']);
+  let doctor: DoctorPayload = { python: '', platform: '', database: '', tools: [] };
+  try {
+    doctor = JSON.parse(docCli.stdout) as DoctorPayload;
+  } catch {
+    // keep empty doctor fallback
+  }
+  res.json(buildScannerIntelligence(db, doctor, assessmentId));
+});
+
+app.get('/api/v12/analytics', requireAuth(), (req: Request, res: Response) => {
+  const range = typeof req.query.range === 'string' ? req.query.range.trim() : '30d';
+  const start = typeof req.query.start === 'string' ? req.query.start.trim() : undefined;
+  const end = typeof req.query.end === 'string' ? req.query.end.trim() : undefined;
+  res.json(buildExecutiveAnalytics(db, range, start, end));
 });
 
 // ---------------------------------------------------------------------------

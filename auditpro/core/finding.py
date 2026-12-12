@@ -9,18 +9,9 @@ from datetime import datetime, timezone
 
 from auditpro.core.cvss import evaluate_cvss4
 from auditpro.core.cwe_owasp import resolve_cwe_mapping
-from auditpro.database import get_connection
+from auditpro.database import VALID_FINDING_STATUSES, get_connection
 
-VALID_STATUSES = (
-    "New",
-    "Needs Review",
-    "Confirmed",
-    "Remediation Required",
-    "Fixed",
-    "Retested",
-    "False Positive",
-    "Accepted Risk",
-)
+VALID_STATUSES = VALID_FINDING_STATUSES
 
 VALID_SEVERITIES = ("Critical", "High", "Medium", "Low", "Informational")
 

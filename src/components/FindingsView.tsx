@@ -9,15 +9,20 @@ interface FindingsViewProps {
   user: AuthUser;
   assessments: Assessment[];
   findings: Finding[];
+  initialSelectedId?: string;
   onRefresh: () => Promise<void>;
 }
 
 const VALIDATION_STATUSES = [
   'New',
+  'Triaged',
   'Needs Review',
   'Confirmed',
+  'Assigned',
+  'In Progress',
   'Remediation Required',
   'Fixed',
+  'Retest Requested',
   'Retested',
   'False Positive',
   'Accepted Risk',
@@ -53,12 +58,24 @@ const COMMON_CWES = [
   { id: 'CWE-287', label: 'CWE-287 — Improper Authentication' },
 ];
 
-export const FindingsView: React.FC<FindingsViewProps> = ({ user, assessments, findings, onRefresh }) => {
+export const FindingsView: React.FC<FindingsViewProps> = ({
+  user,
+  assessments,
+  findings,
+  initialSelectedId,
+  onRefresh,
+}) => {
   const canEdit = user.role === 'Admin' || user.role === 'Tester';
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState<string>('ALL');
   const [assessmentFilter, setAssessmentFilter] = useState<string>('ALL');
-  const [selectedId, setSelectedId] = useState<string>(findings[0]?.id || '');
+  const [selectedId, setSelectedId] = useState<string>(initialSelectedId || findings[0]?.id || '');
+
+  useEffect(() => {
+    if (initialSelectedId) {
+      setSelectedId(initialSelectedId);
+    }
+  }, [initialSelectedId]);
   const [history, setHistory] = useState<FindingHistoryEntry[]>([]);
   const [nextStatus, setNextStatus] = useState<string>('');
   const [nextSeverity, setNextSeverity] = useState<string>('');
@@ -271,13 +288,13 @@ export const FindingsView: React.FC<FindingsViewProps> = ({ user, assessments, f
             </option>
           ))}
         </select>
-        <div className="flex items-center gap-1 p-1 bg-[#0B1120] border border-slate-800 rounded-md">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-[#0B1120] border border-slate-800 rounded-md">
           {['ALL', ...SEVERITIES].map((sev) => (
             <button
               key={sev}
               type="button"
               onClick={() => setSeverityFilter(sev)}
-              className={`px-2.5 py-1 text-xs rounded cursor-pointer ${
+              className={`px-2.5 py-1 text-xs rounded cursor-pointer whitespace-nowrap ${
                 severityFilter === sev ? 'bg-slate-800 text-slate-100 font-medium' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -396,7 +413,9 @@ export const FindingsView: React.FC<FindingsViewProps> = ({ user, assessments, f
                         className="w-full bg-[#0B1120] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200"
                       >
                         {VALIDATION_STATUSES.map((st) => (
-                          <option key={st} value={st}>{st}</option>
+                          <option key={st} value={st} disabled={st === 'Accepted Risk' && user.role !== 'Admin'}>
+                            {st === 'Accepted Risk' && user.role !== 'Admin' ? 'Accepted Risk (Admin Only)' : st}
+                          </option>
                         ))}
                       </select>
                     </div>
@@ -416,7 +435,12 @@ export const FindingsView: React.FC<FindingsViewProps> = ({ user, assessments, f
                   <input
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    placeholder="Audit justification / validation note..."
+                    required={nextStatus === 'Accepted Risk'}
+                    placeholder={
+                      nextStatus === 'Accepted Risk'
+                        ? 'Required: Admin risk acceptance justification (min 10 chars)...'
+                        : 'Audit justification / validation note...'
+                    }
                     className="w-full px-3 py-1.5 text-xs bg-[#0B1120] border border-slate-700 rounded text-slate-100"
                   />
                   <button

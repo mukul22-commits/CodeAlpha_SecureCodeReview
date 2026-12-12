@@ -20,6 +20,8 @@ export interface Assessment {
   expires_at: string;
   testing_window: string;
   permitted_methods: string;
+  asset_criticality?: string;
+  exposure_context?: string;
   created_at: string;
   updated_at: string;
 }
@@ -62,6 +64,17 @@ export interface Finding {
   confidence: string;
   validation_status: string;
   retest_status: string;
+  assigned_to?: string;
+  due_date?: string;
+  remediation_notes?: string;
+  retest_requested_by?: string;
+  retest_requested_at?: string;
+  retest_result?: string;
+  verified_by?: string;
+  verified_at?: string;
+  risk_acceptance_reason?: string;
+  risk_accepted_by?: string;
+  risk_accepted_at?: string;
   created_at: string;
   updated_at: string;
 }
@@ -178,11 +191,14 @@ export interface OverviewData {
     authorizedAssessments: number;
     completedAssessments: number;
     totalFindings: number;
+    openFindings?: number;
     criticalFindings: number;
     highFindings: number;
     pendingValidation: number;
     fixedVulnerabilities: number;
     retestPending: number;
+    meanOpenCvss?: number;
+    remediationRatePct?: number;
   };
   charts: {
     severityCounts: Record<string, number>;
@@ -192,4 +208,205 @@ export interface OverviewData {
     assessmentStatusCounts: Record<string, number>;
     recentScans: ScanJob[];
   };
+}
+
+export interface RiskSignal {
+  signal: string;
+  available: boolean;
+  value: string;
+  points: number;
+  explanation: string;
+}
+
+export interface PrioritizedFinding extends Finding {
+  assessment_name: string;
+  target_name: string;
+  target_url: string;
+  asset_criticality: string;
+  exposure_context: string;
+  priority_score: number;
+  priority_tier: string;
+  signals: RiskSignal[];
+  priority_explanation: string;
+}
+
+export interface RiskIntelligenceResponse {
+  summary: {
+    totalFindings: number;
+    activeRiskCount: number;
+    p1Count: number;
+    p2Count: number;
+    p3Count: number;
+    p4Count: number;
+    closedCount: number;
+  };
+  signalAvailability: Array<{ name: string; available: boolean; source: string }>;
+  prioritizedFindings: PrioritizedFinding[];
+  criticalQueue: PrioritizedFinding[];
+  highQueue: PrioritizedFinding[];
+  cweCorrelations: Array<{
+    cwe_id: string;
+    cwe_name: string;
+    owasp_id: string;
+    count: number;
+    openCount: number;
+    maxCvss: number;
+    assessmentsAffected: string[];
+    findingIds: string[];
+  }>;
+  owaspBreakdown: Array<{
+    owasp_id: string;
+    owasp_name: string;
+    count: number;
+    openCount: number;
+    maxCvss: number;
+  }>;
+}
+
+export interface AssessmentCompareSide {
+  assessment: Assessment;
+  metrics: {
+    total: number;
+    severity: Record<string, number>;
+    owasp: Record<string, number>;
+    cwe: Record<string, number>;
+    meanCvss: number;
+    maxCvss: number;
+    fixedCount: number;
+    remediationPct: number;
+  };
+}
+
+export interface AssessmentComparisonResponse {
+  algorithm: string;
+  baseline: AssessmentCompareSide;
+  target: AssessmentCompareSide;
+  deltas: {
+    totalFindings: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    informational: number;
+    meanCvss: number;
+    maxCvss: number;
+    remediationPct: number;
+  };
+  newlyDiscovered: Finding[];
+  resolvedFindings: Array<{
+    id: string;
+    title: string;
+    severity: string;
+    cvss_score: number;
+    cwe_id: string;
+    affected_location: string;
+    resolution_basis: string;
+  }>;
+  recurringFindings: Array<{
+    baseline_id: string;
+    target_id: string;
+    title: string;
+    cwe_id: string;
+    baseline_severity: string;
+    target_severity: string;
+    baseline_cvss: number;
+    target_cvss: number;
+    cvssDelta: number;
+    matchTier: string;
+    affected_location: string;
+  }>;
+  owaspDeltas: Array<{ category: string; baseline: number; target: number; delta: number }>;
+  cweDeltas: Array<{ cwe_id: string; baseline: number; target: number; delta: number }>;
+}
+
+export interface LifecycleOverviewResponse {
+  summary: {
+    totalFindings: number;
+    overdueCount: number;
+    awaitingValidationCount: number;
+    unassignedCount: number;
+    criticalWithoutOwnerCount: number;
+    remediationProgressPct: number;
+    stageCounts: Record<string, number>;
+  };
+  queues: {
+    overdueFindings: Finding[];
+    awaitingValidation: Finding[];
+    unassignedFindings: Finding[];
+    criticalWithoutOwner: Finding[];
+  };
+  findings: Finding[];
+  users: Array<{ username: string; role: string }>;
+}
+
+export interface EnrichedScanJob extends ScanJob {
+  assessment_name: string;
+  duration_seconds: number | null;
+  summary: Record<string, unknown>;
+  warnings: string[];
+  lifecycle_phase: string;
+}
+
+export interface ScannerIntelligenceResponse {
+  summary: {
+    totalJobs: number;
+    executedJobs: number;
+    succeededJobs: number;
+    failedJobs: number;
+    unavailableJobs: number;
+    successRatePct: number | null;
+    avgDurationSec: number | null;
+    installedToolCount: number;
+    totalToolCount: number;
+  };
+  engineCatalog: Array<{
+    scanner: string;
+    category: string;
+    installed: boolean;
+    configured: boolean;
+    note: string;
+    totalRuns: number;
+    lastRunAt: string | null;
+    lastStatus: string;
+    findingsTotal: number;
+  }>;
+  scans: EnrichedScanJob[];
+  failuresAndWarnings: EnrichedScanJob[];
+}
+
+export interface ExecutiveAnalyticsResponse {
+  window: { range: string; start: string; end: string };
+  posture: {
+    totalAssessments: number;
+    authorizedAssessments: number;
+    authorizationCoveragePct: number;
+    totalFindings: number;
+    openFindings: number;
+    criticalOpenCount: number;
+    highOpenCount: number;
+    fixedCount: number;
+    remediationRatePct: number;
+    meanRemediationHours: number | null;
+    acceptedRiskCount: number;
+    recurringPatternCount: number;
+  };
+  owaspDistribution: Array<{ category: string; count: number }>;
+  trends: Array<{ date: string; assessments: number; findings: number; scans: number }>;
+  acceptedRiskFindings: Finding[];
+  recurringPatterns: Array<{
+    cwe_id: string;
+    category: string;
+    assessmentCount: number;
+    findingCount: number;
+    findingIds: string[];
+  }>;
+  traceableBrief: Array<{ id: string; statement: string; evidenceRef: string }>;
+}
+
+export interface GlobalSearchResponse {
+  query: string;
+  assessments: Array<{ id: string; name: string; target_name: string; target_url: string; authorization_status: string }>;
+  findings: Array<{ id: string; assessment_id: string; title: string; severity: string; cvss_score: number; cwe_id: string; validation_status: string }>;
+  scans: Array<{ id: string; assessment_id: string; scanner: string; target: string; status: string; started_at: string }>;
+  evidence: Array<{ id: string; assessment_id: string; finding_id: string; title: string; filename: string }>;
 }

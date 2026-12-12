@@ -11,6 +11,21 @@ DEFAULT_DB_PATH = os.environ.get(
     str(Path(__file__).resolve().parent.parent / "data" / "auditpro.db"),
 )
 
+VALID_FINDING_STATUSES = (
+    "New",
+    "Triaged",
+    "Needs Review",
+    "Confirmed",
+    "Assigned",
+    "In Progress",
+    "Remediation Required",
+    "Fixed",
+    "Retest Requested",
+    "Retested",
+    "False Positive",
+    "Accepted Risk",
+)
+
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 
@@ -41,6 +56,8 @@ CREATE TABLE IF NOT EXISTS assessments (
     expires_at TEXT NOT NULL,
     testing_window TEXT NOT NULL,
     permitted_methods TEXT NOT NULL,
+    asset_criticality TEXT NOT NULL DEFAULT '',
+    exposure_context TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -101,10 +118,22 @@ CREATE TABLE IF NOT EXISTS findings (
     confidence TEXT NOT NULL CHECK(confidence IN ('High', 'Medium', 'Low')),
     validation_status TEXT NOT NULL DEFAULT 'New'
         CHECK(validation_status IN (
-            'New', 'Needs Review', 'Confirmed', 'Remediation Required',
-            'Fixed', 'Retested', 'False Positive', 'Accepted Risk'
+            'New', 'Triaged', 'Needs Review', 'Confirmed', 'Assigned', 'In Progress',
+            'Remediation Required', 'Fixed', 'Retest Requested', 'Retested',
+            'False Positive', 'Accepted Risk'
         )),
     retest_status TEXT NOT NULL DEFAULT 'Not Retested',
+    assigned_to TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',
+    remediation_notes TEXT NOT NULL DEFAULT '',
+    retest_requested_by TEXT NOT NULL DEFAULT '',
+    retest_requested_at TEXT NOT NULL DEFAULT '',
+    retest_result TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '',
+    verified_at TEXT NOT NULL DEFAULT '',
+    risk_acceptance_reason TEXT NOT NULL DEFAULT '',
+    risk_accepted_by TEXT NOT NULL DEFAULT '',
+    risk_accepted_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
@@ -199,10 +228,123 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 """
 
 
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """Safely upgrade existing v1.0/v1.1 SQLite tables to v1.2 without losing rows."""
+    asm_cols = {r["name"] for r in conn.execute("PRAGMA table_info(assessments)").fetchall()}
+    if "asset_criticality" not in asm_cols:
+        conn.execute("ALTER TABLE assessments ADD COLUMN asset_criticality TEXT NOT NULL DEFAULT ''")
+    if "exposure_context" not in asm_cols:
+        conn.execute("ALTER TABLE assessments ADD COLUMN exposure_context TEXT NOT NULL DEFAULT ''")
+
+    tbl_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='findings'").fetchone()
+    tbl_sql = tbl_row["sql"] if tbl_row else ""
+    if tbl_sql and "'Triaged'" not in tbl_sql:
+        # Rebuild findings table cleanly to expand CHECK(validation_status IN (...)) and add lifecycle columns
+        existing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(findings)").fetchall()}
+        new_cols_defaults = {
+            "assigned_to": "''",
+            "due_date": "''",
+            "remediation_notes": "''",
+            "retest_requested_by": "''",
+            "retest_requested_at": "''",
+            "retest_result": "''",
+            "verified_by": "''",
+            "verified_at": "''",
+            "risk_acceptance_reason": "''",
+            "risk_accepted_by": "''",
+            "risk_accepted_at": "''",
+        }
+        base_cols = [
+            "id", "assessment_id", "scan_job_id", "fingerprint", "title", "category", "description",
+            "severity", "cvss_version", "cvss_score", "cvss_vector", "scoring_rationale",
+            "cwe_id", "cwe_name", "owasp_id", "owasp_name", "owasp_version",
+            "affected_location", "affected_parameter", "evidence_summary", "impact", "remediation",
+            "reproduction_steps", "references_json", "discovery_source", "confidence",
+            "validation_status", "retest_status",
+            *new_cols_defaults.keys(),
+            "created_at", "updated_at",
+        ]
+        select_exprs = [
+            col if col in existing_cols else f"{new_cols_defaults[col]} AS {col}"
+            for col in base_cols
+        ]
+
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                CREATE TABLE findings_v12_tmp (
+                    id TEXT PRIMARY KEY,
+                    assessment_id TEXT NOT NULL,
+                    scan_job_id TEXT DEFAULT '',
+                    fingerprint TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    severity TEXT NOT NULL CHECK(severity IN ('Critical', 'High', 'Medium', 'Low', 'Informational')),
+                    cvss_version TEXT NOT NULL DEFAULT '4.0',
+                    cvss_score REAL NOT NULL,
+                    cvss_vector TEXT NOT NULL,
+                    scoring_rationale TEXT NOT NULL,
+                    cwe_id TEXT NOT NULL,
+                    cwe_name TEXT NOT NULL,
+                    owasp_id TEXT NOT NULL,
+                    owasp_name TEXT NOT NULL,
+                    owasp_version TEXT NOT NULL DEFAULT '2025',
+                    affected_location TEXT NOT NULL,
+                    affected_parameter TEXT DEFAULT '',
+                    evidence_summary TEXT NOT NULL,
+                    impact TEXT NOT NULL,
+                    remediation TEXT NOT NULL,
+                    reproduction_steps TEXT DEFAULT '',
+                    references_json TEXT NOT NULL DEFAULT '[]',
+                    discovery_source TEXT NOT NULL,
+                    confidence TEXT NOT NULL CHECK(confidence IN ('High', 'Medium', 'Low')),
+                    validation_status TEXT NOT NULL DEFAULT 'New'
+                        CHECK(validation_status IN (
+                            'New', 'Triaged', 'Needs Review', 'Confirmed', 'Assigned', 'In Progress',
+                            'Remediation Required', 'Fixed', 'Retest Requested', 'Retested',
+                            'False Positive', 'Accepted Risk'
+                        )),
+                    retest_status TEXT NOT NULL DEFAULT 'Not Retested',
+                    assigned_to TEXT NOT NULL DEFAULT '',
+                    due_date TEXT NOT NULL DEFAULT '',
+                    remediation_notes TEXT NOT NULL DEFAULT '',
+                    retest_requested_by TEXT NOT NULL DEFAULT '',
+                    retest_requested_at TEXT NOT NULL DEFAULT '',
+                    retest_result TEXT NOT NULL DEFAULT '',
+                    verified_by TEXT NOT NULL DEFAULT '',
+                    verified_at TEXT NOT NULL DEFAULT '',
+                    risk_acceptance_reason TEXT NOT NULL DEFAULT '',
+                    risk_accepted_by TEXT NOT NULL DEFAULT '',
+                    risk_accepted_at TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                f"INSERT INTO findings_v12_tmp ({', '.join(base_cols)}) SELECT {', '.join(select_exprs)} FROM findings"
+            )
+            conn.execute("DROP TABLE findings")
+            conn.execute("ALTER TABLE findings_v12_tmp RENAME TO findings")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_assessment ON findings(assessment_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_fingerprint ON findings(assessment_id, fingerprint)")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     target = db_path or os.environ.get("AUDITPRO_DB_PATH") or DEFAULT_DB_PATH
     Path(target).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(target, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA_SQL)
+    _migrate_schema(conn)
     return conn
