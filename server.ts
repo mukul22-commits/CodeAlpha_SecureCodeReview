@@ -754,7 +754,9 @@ app.get('/api/overview', requireAuth(), (_req: Request, res: Response) => {
     cvss_score: number;
   }>;
   const scanJobs = db
-    .prepare('SELECT id, scanner, status, findings_count, started_at FROM scan_jobs ORDER BY started_at DESC LIMIT 20')
+    .prepare(
+      'SELECT id, assessment_id, scanner, scanner_version, scan_mode, target, status, findings_count, started_at, finished_at FROM scan_jobs ORDER BY started_at DESC LIMIT 20'
+    )
     .all();
 
   const severityCounts: Record<string, number> = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0 };

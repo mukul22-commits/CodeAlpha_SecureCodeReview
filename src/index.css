@@ -4,7 +4,12 @@
 @layer base {
   :root {
     color-scheme: dark;
-    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  body {
+    background-color: #070B14;
+    color: #F1F5F9;
   }
 
   .tabular-nums {
@@ -14,5 +19,10 @@
   .font-mono {
     font-family: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #1E293B transparent;
   }
 }
