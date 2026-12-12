@@ -1,0 +1,60 @@
+name: AuditPro Security Checks
+
+on:
+  push:
+    branches: [main, master, "feature/**"]
+  pull_request:
+
+jobs:
+  internal-ast-sast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run AuditPro built-in AST SAST on core and hardened lab
+        run: |
+          python3 -c "
+          import tempfile, sys
+          from auditpro.scanners.builtin_sast import run_builtin_sast
+          from auditpro.core.assessment import create_assessment
+          with tempfile.NamedTemporaryFile(suffix='.db') as db:
+              aid = create_assessment(name='CI', target_name='CI', target_url='http://127.0.0.1:3000', target_owner='CI', assessor='CI', authorization_status='Authorized', authorized_by='CI', db_path=db.name)
+              res = run_builtin_sast('auditpro', aid, db_path=db.name)
+              res_lab = run_builtin_sast('lab/fixed_app.py', aid, db_path=db.name)
+              print('auditpro hits:', res.findings_count, 'fixed_app hits:', res_lab.findings_count)
+              sys.exit(1 if (res.findings_count > 0 or res_lab.findings_count > 0) else 0)
+          "
+
+  optional-external-scanners:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned Bandit & Semgrep
+        run: pip install "bandit==1.8.3" "semgrep==1.109.0"
+      - name: Run Bandit on AuditPro core and hardened lab
+        run: bandit -r auditpro secureaudit.py lab/fixed_app.py -f json -o bandit-auditpro.json
+      - name: Run Semgrep SAST
+        run: semgrep --config auto --error auditpro secureaudit.py server.ts src
+      - name: Upload Bandit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-results
+          path: bandit-auditpro.json
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

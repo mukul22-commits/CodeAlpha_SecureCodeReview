@@ -1,0 +1,5 @@
+{
+  "name": "AuditPro — Web Application Security Assessment Platform",
+  "description": "Evidence-driven VAPT assessment platform with scope and SSRF enforcement, CVSS 4.0 finding normalization, SAST/DAST/dependency adapters, API security review, SHA-256 evidence vault, and HTML/PDF/JSON reporting.",
+  "requestFramePermissions": []
+}

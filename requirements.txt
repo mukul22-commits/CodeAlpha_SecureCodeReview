@@ -1,6 +1,0 @@
-Flask>=3.0.0,<4.0.0
-MarkupSafe>=3.0.0,<4.0.0
-bandit>=1.8.0,<2.0.0
-
-# Test dependencies
-pytest>=8.0.0,<9.0.0

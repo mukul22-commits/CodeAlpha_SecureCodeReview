@@ -1,0 +1,38 @@
+name: AuditPro Tests & Build
+
+on:
+  push:
+    branches: [main, master, "feature/**"]
+  pull_request:
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Python sources
+        run: python3 -m compileall -q auditpro lab secureaudit.py tests
+      - name: Run Python unit & integration regression suite
+        run: python3 -m unittest discover -s tests -v
+      - name: Verify CLI doctor
+        run: python3 secureaudit.py doctor
+
+  node-build-and-security-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - name: Run Node HTTP & RBAC security regression suite
+        run: node --test tests/integration/test_node_security.mjs
