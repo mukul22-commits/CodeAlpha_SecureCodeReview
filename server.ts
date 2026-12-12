@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS reports (
     id TEXT PRIMARY KEY,
     assessment_id TEXT NOT NULL,
     format TEXT NOT NULL CHECK(format IN ('html', 'pdf', 'json')),
+    report_type TEXT NOT NULL DEFAULT 'technical',
     file_path TEXT NOT NULL,
     sha256_hash TEXT NOT NULL,
     generated_by TEXT NOT NULL,
@@ -246,6 +247,13 @@ function migrateDatabaseSchema(): void {
   }
   if (!asmCols.has('exposure_context')) {
     db.exec("ALTER TABLE assessments ADD COLUMN exposure_context TEXT NOT NULL DEFAULT ''");
+  }
+
+  const repCols = new Set(
+    (db.prepare('PRAGMA table_info(reports)').all() as Array<{ name: string }>).map((r) => r.name)
+  );
+  if (!repCols.has('report_type')) {
+    db.exec("ALTER TABLE reports ADD COLUMN report_type TEXT NOT NULL DEFAULT 'technical'");
   }
 
   const tblRow = db
@@ -880,45 +888,102 @@ app.patch('/api/users/:username/role', requireAuth(['Admin']), (req: AuthedReque
 // Overview Analytics (100% SQLite-derived)
 // ---------------------------------------------------------------------------
 
-app.get('/api/overview', requireAuth(), (_req: Request, res: Response) => {
-  const assessments = db
-    .prepare('SELECT authorization_status, status, authorized_at FROM assessments')
+app.get('/api/overview', requireAuth(), (req: Request, res: Response) => {
+  const scopeFilter = typeof req.query.scope === 'string' ? req.query.scope.trim().toLowerCase() : 'all';
+  const assessmentFilter = typeof req.query.assessment_id === 'string' && req.query.assessment_id !== 'ALL'
+    ? req.query.assessment_id.trim()
+    : '';
+
+  const allAssessments = db
+    .prepare('SELECT id, authorization_status, status, authorized_at, exposure_context FROM assessments')
     .all() as Array<{
+    id: string;
     authorization_status: string;
     status: string;
     authorized_at: string;
+    exposure_context: string;
   }>;
-  const findings = db
-    .prepare('SELECT severity, category, owasp_id, owasp_name, validation_status, retest_status, cvss_score FROM findings')
+
+  const isLabAsm = (a: { id: string; exposure_context?: string }) =>
+    a.id.startsWith('ASM-LAB-') || a.exposure_context === 'Isolated Lab';
+
+  const assessments = allAssessments.filter((a) => {
+    if (assessmentFilter && a.id !== assessmentFilter) return false;
+    if (scopeFilter === 'production') return !isLabAsm(a);
+    if (scopeFilter === 'lab') return isLabAsm(a);
+    return true;
+  });
+  const includedIds = new Set(assessments.map((a) => a.id));
+
+  const allFindings = db
+    .prepare('SELECT assessment_id, severity, category, cwe_id, cwe_name, owasp_id, owasp_name, owasp_version, validation_status, retest_status, cvss_score FROM findings')
     .all() as Array<{
+    assessment_id: string;
     severity: string;
     category: string;
+    cwe_id: string;
+    cwe_name: string;
     owasp_id: string;
     owasp_name: string;
+    owasp_version: string;
     validation_status: string;
     retest_status: string;
     cvss_score: number;
   }>;
-  const scanJobs = db
+  const findings = allFindings.filter((f) => includedIds.has(f.assessment_id));
+
+  const allScanJobs = db
     .prepare(
-      'SELECT id, assessment_id, scanner, scanner_version, scan_mode, target, status, findings_count, started_at, finished_at FROM scan_jobs ORDER BY started_at DESC LIMIT 20'
+      'SELECT id, assessment_id, scanner, scanner_version, scan_mode, target, status, findings_count, started_at, finished_at FROM scan_jobs ORDER BY started_at DESC LIMIT 40'
     )
-    .all();
+    .all() as Array<{
+    id: string;
+    assessment_id: string;
+    scanner: string;
+    scanner_version: string;
+    scan_mode: string;
+    target: string;
+    status: string;
+    findings_count: number;
+    started_at: string;
+    finished_at: string;
+  }>;
+  const scanJobs = allScanJobs
+    .filter((s) => includedIds.has(s.assessment_id))
+    .slice(0, 20)
+    .map((s) => ({ ...s, is_lab: s.assessment_id.startsWith('ASM-LAB-') }));
 
   const severityCounts: Record<string, number> = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0 };
+  let unknownSeverityCount = 0;
   const categoryCounts: Record<string, number> = {};
   const owaspCounts: Record<string, number> = {};
+  const owaspWebCounts: Record<string, number> = {};
+  const owaspApiCounts: Record<string, number> = {};
+  const cweCounts: Record<string, number> = {};
   const statusCounts: Record<string, number> = {};
 
   let openFindingsCount = 0;
   let openCvssSum = 0;
+  let maxCvss = 0;
 
   for (const f of findings) {
-    severityCounts[f.severity] = (severityCounts[f.severity] || 0) + 1;
+    if (f.severity in severityCounts) {
+      severityCounts[f.severity] += 1;
+    } else {
+      unknownSeverityCount += 1;
+    }
     categoryCounts[f.category] = (categoryCounts[f.category] || 0) + 1;
     const owaspKey = `${f.owasp_id} ${f.owasp_name}`;
     owaspCounts[owaspKey] = (owaspCounts[owaspKey] || 0) + 1;
+    if (String(f.owasp_id || '').toUpperCase().startsWith('API')) {
+      owaspApiCounts[owaspKey] = (owaspApiCounts[owaspKey] || 0) + 1;
+    } else {
+      owaspWebCounts[owaspKey] = (owaspWebCounts[owaspKey] || 0) + 1;
+    }
+    const cweKey = f.cwe_name ? `${f.cwe_id} ${f.cwe_name}` : f.cwe_id;
+    cweCounts[cweKey] = (cweCounts[cweKey] || 0) + 1;
     statusCounts[f.validation_status] = (statusCounts[f.validation_status] || 0) + 1;
+    maxCvss = Math.max(maxCvss, Number(f.cvss_score || 0));
     if (!['Fixed', 'Retested', 'False Positive', 'Accepted Risk'].includes(f.validation_status)) {
       openFindingsCount += 1;
       openCvssSum += Number(f.cvss_score || 0);
@@ -937,26 +1002,56 @@ app.get('/api/overview', requireAuth(), (_req: Request, res: Response) => {
     (a) => a.status === 'Completed' || a.authorization_status === 'Completed'
   ).length;
   const fixedVulnerabilities = findings.filter((f) => ['Fixed', 'Retested'].includes(f.validation_status)).length;
+  const executedScans = scanJobs.filter((s) => ['completed_clean', 'completed_with_findings'].includes(s.status)).length;
+  const labAssessments = allAssessments.filter(isLabAsm).length;
+  const productionAssessments = allAssessments.length - labAssessments;
+
+  const hasVerifiedData = assessments.length > 0 && (findings.length > 0 || executedScans > 0);
+  const remediationRatePct = findings.length > 0 ? Math.round((fixedVulnerabilities / findings.length) * 100) : 0;
+  const authCoveragePct = assessments.length > 0 ? Math.round((authorizedAssessments / assessments.length) * 100) : 0;
+  const postureScorePct = hasVerifiedData
+    ? Math.max(0, Math.min(100, Math.round(authCoveragePct * 0.35 + (findings.length > 0 ? remediationRatePct : 100) * 0.65)))
+    : null;
 
   res.json({
     metrics: {
       totalAssessments: assessments.length,
+      productionAssessments,
+      labAssessments,
       authorizedAssessments,
       completedAssessments,
       totalFindings: findings.length,
       openFindings: openFindingsCount,
       meanOpenCvss: openFindingsCount > 0 ? Number((openCvssSum / openFindingsCount).toFixed(1)) : 0,
-      remediationRatePct: findings.length > 0 ? Math.round((fixedVulnerabilities / findings.length) * 100) : 0,
+      maxCvss: Number(maxCvss.toFixed(1)),
+      remediationRatePct,
       criticalFindings: severityCounts.Critical,
       highFindings: severityCounts.High,
+      unknownSeverityCount,
       pendingValidation: findings.filter((f) => ['New', 'Needs Review', 'Triaged'].includes(f.validation_status)).length,
       fixedVulnerabilities,
       retestPending: findings.filter((f) => ['Fixed', 'Retest Requested'].includes(f.validation_status)).length,
+    },
+    postureEvaluation: {
+      status: hasVerifiedData ? 'Evaluated' : 'Insufficient Verified Data',
+      scorePct: postureScorePct,
+      message: hasVerifiedData
+        ? `Evaluated from ${assessments.length} assessment(s), ${findings.length} finding(s), and ${executedScans} completed scan(s).`
+        : 'Security Posture Cannot Yet Be Determined — no executed scans or verified findings exist in the selected scope.',
+      formula: '0.35 × Authorization Coverage % + 0.65 × Verified Remediation % (capped 0–100%, requires >=1 completed scan or finding)',
+      includedAssessments: assessments.length,
+      excludedAssessments: allAssessments.length - assessments.length,
+      executedScans,
+      calculatedAt: new Date().toISOString(),
+      historicalComparison: allAssessments.length >= 2 ? 'Available in Assessment Comparison' : 'No Historical Comparison',
     },
     charts: {
       severityCounts,
       categoryCounts,
       owaspCounts,
+      owaspWebCounts,
+      owaspApiCounts,
+      cweCounts,
       statusCounts,
       assessmentStatusCounts,
       recentScans: scanJobs,
@@ -998,7 +1093,10 @@ app.get('/api/search', requireAuth(), (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 
 app.get('/api/assessments', requireAuth(), (_req: Request, res: Response) => {
-  const rows = db.prepare('SELECT * FROM assessments ORDER BY created_at DESC').all();
+  const rows = (db.prepare('SELECT * FROM assessments ORDER BY created_at DESC').all() as Array<Record<string, unknown>>).map((r) => ({
+    ...r,
+    is_lab: String(r.id || '').startsWith('ASM-LAB-') || r.exposure_context === 'Isolated Lab',
+  }));
   res.json({ assessments: rows });
 });
 
@@ -1180,10 +1278,17 @@ app.post('/api/scope/validate', requireAuth(), async (req: Request, res: Respons
 
 app.get('/api/findings', requireAuth(), (req: Request, res: Response) => {
   const assessmentId = typeof req.query.assessment_id === 'string' ? req.query.assessment_id : '';
-  const rows = assessmentId
-    ? db.prepare('SELECT * FROM findings WHERE assessment_id = ? ORDER BY cvss_score DESC, created_at DESC').all(assessmentId)
-    : db.prepare('SELECT * FROM findings ORDER BY cvss_score DESC, created_at DESC').all();
-  res.json({ findings: rows });
+  const rows = (
+    assessmentId
+      ? db.prepare('SELECT * FROM findings WHERE assessment_id = ? ORDER BY cvss_score DESC, created_at DESC').all(assessmentId)
+      : db.prepare('SELECT * FROM findings ORDER BY cvss_score DESC, created_at DESC').all()
+  ) as Array<Record<string, unknown>>;
+  res.json({
+    findings: rows.map((f) => ({
+      ...f,
+      is_lab: String(f.assessment_id || '').startsWith('ASM-LAB-'),
+    })),
+  });
 });
 
 app.post('/api/findings', requireAuth(['Admin', 'Tester']), async (req: AuthedRequest, res: Response) => {
@@ -1933,6 +2038,9 @@ app.get('/api/reports', requireAuth(), (_req: Request, res: Response) => {
 app.post('/api/reports/generate', requireAuth(['Admin', 'Tester']), createSlidingRateLimiter('gen-report', 20, 60_000), async (req: AuthedRequest, res: Response) => {
   const assessmentId = typeof req.body?.assessment_id === 'string' ? req.body.assessment_id.trim() : '';
   const format = ['html', 'pdf', 'json'].includes(req.body?.format) ? req.body.format : 'html';
+  const validTypes = ['executive', 'technical', 'vulnerability', 'remediation', 'evidence', 'comparison'];
+  const reportType = validTypes.includes(req.body?.report_type) ? req.body.report_type : 'technical';
+  const compareId = typeof req.body?.compare_assessment_id === 'string' ? req.body.compare_assessment_id.trim() : '';
   if (!assessmentId) {
     res.status(400).json({ error: 'assessment_id is required' });
     return;
@@ -1941,14 +2049,40 @@ app.post('/api/reports/generate', requireAuth(['Admin', 'Tester']), createSlidin
     res.status(404).json({ error: 'Assessment not found' });
     return;
   }
-  const result = await runPythonCli(['report', '--assessment-id', assessmentId, '--format', format, '--output-dir', REPORTS_ROOT]);
+  if (compareId && !assessmentExists(compareId)) {
+    res.status(404).json({ error: 'Comparison assessment not found' });
+    return;
+  }
+  const cliArgs = [
+    'report',
+    '--assessment-id',
+    assessmentId,
+    '--format',
+    format,
+    '--report-type',
+    reportType,
+    '--output-dir',
+    REPORTS_ROOT,
+  ];
+  if (compareId) {
+    cliArgs.push('--compare-assessment-id', compareId);
+  }
+  const result = await runPythonCli(cliArgs);
   if (result.code !== 0) {
     res.status(500).json({ error: 'Report generation failed' });
     return;
   }
   try {
     const parsed = JSON.parse(result.stdout);
-    logAudit(req.user!.username, req.user!.role, 'GENERATE_REPORT', 'report', parsed.id, `Generated ${format.toUpperCase()} report for ${assessmentId}`, getClientIp(req));
+    logAudit(
+      req.user!.username,
+      req.user!.role,
+      'GENERATE_REPORT',
+      'report',
+      parsed.id,
+      `Generated ${reportType} ${format.toUpperCase()} report for ${assessmentId}`,
+      getClientIp(req)
+    );
     res.status(201).json(parsed);
   } catch {
     res.status(500).json({ error: 'Invalid report generator output' });
@@ -2135,11 +2269,11 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`AuditPro platform listening on http://0.0.0.0:${PORT}`);
+    console.log(`SENTINELSEC platform listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start AuditPro server:', err);
+  console.error('Failed to start SENTINELSEC server:', err);
   process.exit(1);
 });

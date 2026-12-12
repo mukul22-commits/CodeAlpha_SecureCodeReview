@@ -22,6 +22,7 @@ export interface Assessment {
   permitted_methods: string;
   asset_criticality?: string;
   exposure_context?: string;
+  is_lab?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -75,6 +76,7 @@ export interface Finding {
   risk_acceptance_reason?: string;
   risk_accepted_by?: string;
   risk_accepted_at?: string;
+  is_lab?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -104,6 +106,7 @@ export interface ScanJob {
   error_message: string;
   started_at: string;
   finished_at: string;
+  is_lab?: boolean;
 }
 
 export interface DependencyItem {
@@ -155,6 +158,7 @@ export interface ReportRecord {
   id: string;
   assessment_id: string;
   format: 'html' | 'pdf' | 'json';
+  report_type?: string;
   file_path: string;
   sha256_hash: string;
   generated_by: string;
@@ -188,22 +192,40 @@ export interface DoctorReport {
 export interface OverviewData {
   metrics: {
     totalAssessments: number;
+    productionAssessments?: number;
+    labAssessments?: number;
     authorizedAssessments: number;
     completedAssessments: number;
     totalFindings: number;
     openFindings?: number;
     criticalFindings: number;
     highFindings: number;
+    unknownSeverityCount?: number;
     pendingValidation: number;
     fixedVulnerabilities: number;
     retestPending: number;
     meanOpenCvss?: number;
+    maxCvss?: number;
     remediationRatePct?: number;
+  };
+  postureEvaluation?: {
+    status: 'Evaluated' | 'Insufficient Verified Data';
+    scorePct: number | null;
+    message: string;
+    formula: string;
+    includedAssessments: number;
+    excludedAssessments: number;
+    executedScans: number;
+    calculatedAt: string;
+    historicalComparison: string;
   };
   charts: {
     severityCounts: Record<string, number>;
     categoryCounts: Record<string, number>;
     owaspCounts: Record<string, number>;
+    owaspWebCounts?: Record<string, number>;
+    owaspApiCounts?: Record<string, number>;
+    cweCounts?: Record<string, number>;
     statusCounts: Record<string, number>;
     assessmentStatusCounts: Record<string, number>;
     recentScans: ScanJob[];
@@ -361,6 +383,7 @@ export interface ScannerIntelligenceResponse {
   };
   engineCatalog: Array<{
     scanner: string;
+    displayName?: string;
     category: string;
     installed: boolean;
     configured: boolean;
@@ -401,6 +424,7 @@ export interface ExecutiveAnalyticsResponse {
     findingIds: string[];
   }>;
   traceableBrief: Array<{ id: string; statement: string; evidenceRef: string }>;
+  historicalComparison?: string;
 }
 
 export interface GlobalSearchResponse {

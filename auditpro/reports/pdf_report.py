@@ -1,4 +1,4 @@
-"""Pure-Python multi-page PDF 1.4 security assessment report generator (zero external dependencies)."""
+"""SENTINELSEC pure-Python multi-page PDF 1.4 security assessment report generator."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def _pdf_escape(text: str) -> str:
 
 
 def _build_pdf_bytes(lines: list[str]) -> bytes:
-    """Assemble a clean valid PDF 1.4 document with wrapped monospace/sans lines across pages."""
+    """Assemble a clean valid PDF 1.4 document with wrapped Helvetica lines across pages."""
     lines_per_page = 48
     pages_lines = [lines[i : i + lines_per_page] for i in range(0, max(1, len(lines)), lines_per_page)]
 
@@ -78,9 +78,17 @@ def _build_pdf_bytes(lines: list[str]) -> bytes:
     return bytes(out)
 
 
-def generate_pdf_report(assessment_id: str, output_dir: str, generated_by: str = "cli", db_path: str | None = None) -> dict:
-    ctx = gather_report_context(assessment_id, db_path)
+def generate_pdf_report(
+    assessment_id: str,
+    output_dir: str,
+    generated_by: str = "cli",
+    db_path: str | None = None,
+    report_type: str = "technical",
+    compare_assessment_id: str | None = None,
+) -> dict:
+    ctx = gather_report_context(assessment_id, db_path, report_type=report_type, compare_assessment_id=compare_assessment_id)
     a = ctx["assessment"]
+    m = ctx["metrics"]
 
     lines: list[str] = []
 
@@ -90,53 +98,77 @@ def generate_pdf_report(assessment_id: str, output_dir: str, generated_by: str =
             wrapped = textwrap.wrap(para, width=width) or [""]
             lines.extend(wrapped)
 
-    lines.append("AUDITPRO - WEB APPLICATION SECURITY ASSESSMENT REPORT")
-    lines.append("=" * 64)
-    lines.append(f"1. Cover & Assessment: {a['name']} ({a['id']})")
-    lines.append(f"Generated: {ctx['generated_at']}")
+    lines.append(f"SENTINELSEC - {ctx['report_type_label'].upper()}")
+    lines.append("=" * 68)
+    lines.append(f"Assessment: {a['name']} ({a['id']})")
+    lines.append(f"Generated: {ctx['generated_at']} | Period: {ctx['reporting_period']['start']} -> {ctx['reporting_period']['end']}")
     lines.append(f"Testing Basis: {ctx['testing_nature']}")
+    if ctx["is_lab_reference"]:
+        lines.append("PROVENANCE: Educational Lab Reference Target (Segregated from Production)")
     lines.append("")
-    lines.append("2. Assessment Identification")
+    lines.append("1. Assessment Identification & Scope")
     lines.append(f"Target: {a['target_name']} | URL: {a['target_url']} | Owner: {a['target_owner']}")
     lines.append(f"Assessor: {a['assessor']} | Status: {a['authorization_status']} | Authorized By: {a['authorized_by'] or 'Pending'}")
-    lines.append(f"Testing Window: {a['testing_window']} | Expires: {a['expires_at']}")
-    lines.append("")
-    lines.append("3. Executive Summary")
-    add_wrapped(f"Total normalized findings: {len(ctx['findings'])}. Distribution -> Critical: {ctx['severity_counts']['Critical']}, High: {ctx['severity_counts']['High']}, Medium: {ctx['severity_counts']['Medium']}, Low: {ctx['severity_counts']['Low']}, Info: {ctx['severity_counts']['Informational']}.")
-    lines.append("")
-    lines.append("4. Scope and Authorization")
+    lines.append(f"Criticality: {a.get('asset_criticality') or 'Not Configured'} | Exposure: {a.get('exposure_context') or 'Not Configured'}")
     add_wrapped(f"Permitted methods: {a['permitted_methods']}")
     for r in ctx["scope_rules"]:
         lines.append(f"  - [{r['rule_type']}] {r['pattern']} (active={'yes' if r['allow_active'] else 'no'})")
     lines.append("")
-    lines.append("5. Assessment Methodology & 6. Tools and Versions")
-    add_wrapped(a["methodology"])
+    lines.append("2. Executive Summary & Metrics")
+    rem_str = f"{m['remediation_rate_pct']}%" if m["remediation_rate_pct"] is not None else "Insufficient Verified Data"
+    add_wrapped(f"Findings: {m['total_findings']} | Open: {m['open_findings']} | Fixed/Retested: {m['fixed_findings']} | Remediation Rate: {rem_str}")
+    lines.append(
+        f"Critical: {ctx['severity_counts']['Critical']} | High: {ctx['severity_counts']['High']} | "
+        f"Medium: {ctx['severity_counts']['Medium']} | Low: {ctx['severity_counts']['Low']} | "
+        f"Info: {ctx['severity_counts']['Informational']} | Unknown: {ctx['severity_counts']['Unknown']}"
+    )
+    lines.append("")
+    lines.append("3. Data Sources & Methodology")
+    for src in ctx["data_sources"]:
+        add_wrapped(f"  * {src}")
+    add_wrapped(f"Methodology: {ctx['calculation_methodology']}")
+    lines.append("")
+    lines.append("4. Scanner Execution Provenance")
     for j in ctx["scan_jobs"]:
         lines.append(f"  * {j['scanner']} ({j['scanner_version']}) [{j['scan_mode']}] -> {j['status']} ({j['findings_count']} hits)")
+    if not ctx["scan_jobs"]:
+        lines.append("  No scan executions recorded.")
     lines.append("")
-    lines.append("7. Assessment Limitations")
-    add_wrapped("Automated scanner coverage does not replace full manual business-logic testing. Only verified tools listed in Section 6 executed.")
+    if ctx["compare_context"]:
+        cc = ctx["compare_context"]
+        lines.append(f"5. Comparison Baseline: {cc['assessment']['id']} ({cc['assessment']['name']})")
+        lines.append(f"  Total Findings: {m['total_findings']} vs {cc['total_findings']} | Open: {m['open_findings']} vs {cc['open_findings']}")
+        lines.append("")
+    if ctx["report_type"] in ("technical", "vulnerability"):
+        lines.append("Verified Findings, Redacted Evidence & Remediation")
+        for f in ctx["findings"]:
+            lines.append("-" * 64)
+            lines.append(f"{f['id']} | {f['title']} | {f['severity']} | CVSS {f['cvss_version']}: {f['cvss_score']}")
+            add_wrapped(f"Vector: {f['cvss_vector']} | CWE: {f['cwe_id']} | OWASP: {f['owasp_id']} | Status: {f['validation_status']}")
+            add_wrapped(f"Location: {f['affected_location']}")
+            add_wrapped(f"Description: {f['description']}")
+            add_wrapped(f"Evidence (Redacted): {redact_sensitive_text(f['evidence_summary'])}")
+            add_wrapped(f"Impact: {f['impact']}")
+            add_wrapped(f"Remediation: {f['remediation']}")
+        lines.append("")
+    if ctx["report_type"] in ("technical", "remediation", "executive"):
+        lines.append("Remediation & Retest Status")
+        for f in ctx["findings"]:
+            lines.append(f"  - {f['id']}: status={f['validation_status']}, owner={f.get('assigned_to') or 'Unassigned'}, retest={f['retest_status']}")
+        lines.append("")
+    if ctx["report_type"] in ("technical", "evidence"):
+        lines.append("Evidence Vault Inventory (SHA-256)")
+        for ev in ctx["evidence"]:
+            lines.append(f"  - {ev['id']} | {ev['filename']} | sha256={ev['sha256_hash'][:24]}...")
+        if not ctx["evidence"]:
+            lines.append("  No evidence artifacts stored in vault.")
+        lines.append("")
+    lines.append("Unavailable & Unverified Data Disclosures")
+    for disc in ctx["unavailable_disclosures"]:
+        add_wrapped(f"  * {disc}")
     lines.append("")
-    lines.append("8-9. Risk Summary & Vulnerability Distribution")
-    lines.append(f"Critical: {ctx['severity_counts']['Critical']} | High: {ctx['severity_counts']['High']} | Medium: {ctx['severity_counts']['Medium']} | Low: {ctx['severity_counts']['Low']} | Info: {ctx['severity_counts']['Informational']}")
-    lines.append("")
-    lines.append("10-13. Technical Findings, Evidence, Impact & Remediation")
-    for f in ctx["findings"]:
-        lines.append("-" * 64)
-        lines.append(f"{f['id']} | {f['title']} | {f['severity']} | CVSS {f['cvss_version']}: {f['cvss_score']}")
-        add_wrapped(f"Vector: {f['cvss_vector']} | CWE: {f['cwe_id']} | OWASP: {f['owasp_id']} | Status: {f['validation_status']}")
-        add_wrapped(f"Location: {f['affected_location']}")
-        add_wrapped(f"Description: {f['description']}")
-        add_wrapped(f"Evidence (Redacted): {redact_sensitive_text(f['evidence_summary'])}")
-        add_wrapped(f"Impact: {f['impact']}")
-        add_wrapped(f"Remediation: {f['remediation']}")
-    lines.append("")
-    lines.append("14. Retest Results")
-    for f in ctx["findings"]:
-        lines.append(f"  - {f['id']}: validation={f['validation_status']}, retest={f['retest_status']}")
-    lines.append("")
-    lines.append("15. References: MITRE CWE | OWASP Top 10:2025 | OWASP API Top 10:2023 | FIRST CVSS v4.0")
-    lines.append("16. Conclusion: Remediate Confirmed findings and verify via AuditPro retest workflow.")
+    lines.append("References: MITRE CWE | OWASP Top 10:2025 | OWASP API Top 10:2023 | FIRST CVSS v4.0")
+    lines.append("Sign-off: Remediate Confirmed findings and verify via SENTINELSEC retest workflow.")
 
     pdf_bytes = _build_pdf_bytes(lines)
     rep_id = f"RPT-{uuid.uuid4().hex[:8].upper()}"
@@ -144,5 +176,5 @@ def generate_pdf_report(assessment_id: str, output_dir: str, generated_by: str =
     target.write_bytes(pdf_bytes)
     digest = hashlib.sha256(pdf_bytes).hexdigest()
 
-    _record_report(rep_id, assessment_id, "pdf", str(target), digest, generated_by, db_path)
-    return {"id": rep_id, "format": "pdf", "path": str(target), "sha256_hash": digest}
+    _record_report(rep_id, assessment_id, "pdf", str(target), digest, generated_by, db_path, report_type=ctx["report_type"])
+    return {"id": rep_id, "format": "pdf", "report_type": ctx["report_type"], "path": str(target), "sha256_hash": digest}

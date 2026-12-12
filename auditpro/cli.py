@@ -1,4 +1,4 @@
-"""AuditPro unified CLI (python3 secureaudit.py ...)."""
+"""SENTINELSEC unified CLI (python3 secureaudit.py ...)."""
 
 from __future__ import annotations
 
@@ -215,11 +215,29 @@ def cmd_report(args: argparse.Namespace) -> int:
     out_dir = args.output_dir or "reports/generated"
     try:
         if args.format == "html":
-            res = generate_html_report(args.assessment_id, out_dir, db_path=args.db)
+            res = generate_html_report(
+                args.assessment_id,
+                out_dir,
+                db_path=args.db,
+                report_type=args.report_type,
+                compare_assessment_id=args.compare_assessment_id,
+            )
         elif args.format == "pdf":
-            res = generate_pdf_report(args.assessment_id, out_dir, db_path=args.db)
+            res = generate_pdf_report(
+                args.assessment_id,
+                out_dir,
+                db_path=args.db,
+                report_type=args.report_type,
+                compare_assessment_id=args.compare_assessment_id,
+            )
         else:
-            res = generate_json_report(args.assessment_id, out_dir, db_path=args.db)
+            res = generate_json_report(
+                args.assessment_id,
+                out_dir,
+                db_path=args.db,
+                report_type=args.report_type,
+                compare_assessment_id=args.compare_assessment_id,
+            )
     except ValueError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 2
@@ -228,7 +246,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="secureaudit.py", description="AuditPro Security Assessment CLI")
+    parser = argparse.ArgumentParser(prog="secureaudit.py", description="SENTINELSEC Security Assessment CLI")
     parser.add_argument("--db", default=None, help="Override SQLite database path")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -291,6 +309,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep = sub.add_parser("report", help="Generate HTML, PDF, or JSON assessment report")
     p_rep.add_argument("--assessment-id", required=True)
     p_rep.add_argument("--format", choices=["html", "pdf", "json"], default="html")
+    p_rep.add_argument(
+        "--report-type",
+        choices=["executive", "technical", "vulnerability", "remediation", "evidence", "comparison"],
+        default="technical",
+    )
+    p_rep.add_argument("--compare-assessment-id", default=None)
     p_rep.add_argument("--output-dir", default="reports/generated")
     p_rep.set_defaults(func=cmd_report)
 

@@ -5,10 +5,25 @@
   :root {
     color-scheme: dark;
     font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+    --ss-bg-primary: #0A0E13;
+    --ss-bg-sidebar: #0D131C;
+    --ss-bg-topbar: #101722;
+    --ss-surface: #131B25;
+    --ss-card: #161F2B;
+    --ss-border: #253243;
+    --ss-accent: #2DD4FF;
+    --ss-accent-secondary: #647BFF;
+    --ss-sev-critical: #FF4D61;
+    --ss-sev-high: #FF984D;
+    --ss-sev-medium: #F5C451;
+    --ss-sev-low: #4DA6FF;
+    --ss-sev-info: #94A3B8;
+    --ss-success: #35C98A;
   }
 
   body {
-    background-color: #070B14;
+    background-color: #0A0E13;
     color: #F1F5F9;
   }
 
@@ -23,6 +38,6 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #1E293B transparent;
+    scrollbar-color: #253243 transparent;
   }
 }

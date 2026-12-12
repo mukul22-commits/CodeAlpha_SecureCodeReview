@@ -3,6 +3,12 @@ import type { DatabaseSync } from 'node:sqlite';
 
 export const CLOSED_FINDING_STATUSES = new Set(['Fixed', 'Retested', 'False Positive', 'Accepted Risk']);
 
+export function isLabAssessment(asmOrId?: { id?: string; exposure_context?: string } | string | null): boolean {
+  if (!asmOrId) return false;
+  if (typeof asmOrId === 'string') return asmOrId.startsWith('ASM-LAB-');
+  return Boolean((asmOrId.id && asmOrId.id.startsWith('ASM-LAB-')) || asmOrId.exposure_context === 'Isolated Lab');
+}
+
 export const ALL_LIFECYCLE_STATUSES = [
   'New',
   'Triaged',
@@ -117,25 +123,31 @@ export interface DoctorPayload {
 // MODULE 1: Risk Intelligence Engine (Explainable, Real Signals Only)
 // ---------------------------------------------------------------------------
 
-export function buildRiskIntelligence(db: DatabaseSync, assessmentId?: string) {
-  const assessments = (
+export function buildRiskIntelligence(db: DatabaseSync, assessmentId?: string, allowedOrgIds?: string[]) {
+  const allAssessments = (
     assessmentId
       ? db.prepare('SELECT * FROM assessments WHERE id = ?').all(assessmentId)
       : db.prepare('SELECT * FROM assessments').all()
-  ) as unknown as AssessmentRow[];
+  ) as unknown as (AssessmentRow & { organization_id?: string })[];
+  const assessments = allowedOrgIds
+    ? allAssessments.filter((a) => allowedOrgIds.includes(a.organization_id || 'ORG-DEFAULT'))
+    : allAssessments;
   const asmMap = new Map(assessments.map((a) => [a.id, a]));
+  const allowedAsmIds = new Set(assessments.map((a) => a.id));
 
-  const findings = (
+  const allFindings = (
     assessmentId
       ? db.prepare('SELECT * FROM findings WHERE assessment_id = ?').all(assessmentId)
       : db.prepare('SELECT * FROM findings').all()
   ) as unknown as FindingRow[];
+  const findings = allFindings.filter((f) => allowedAsmIds.has(f.assessment_id));
 
-  const depCves = (
+  const allDepCves = (
     assessmentId
       ? db.prepare("SELECT assessment_id, package_name, vuln_id, severity FROM dependencies WHERE assessment_id = ? AND vuln_id != ''").all(assessmentId)
       : db.prepare("SELECT assessment_id, package_name, vuln_id, severity FROM dependencies WHERE vuln_id != ''").all()
   ) as Array<{ assessment_id: string; package_name: string; vuln_id: string; severity: string }>;
+  const depCves = allDepCves.filter((d) => allowedAsmIds.has(d.assessment_id));
 
   const depByAsm = new Map<string, number>();
   for (const d of depCves) {
@@ -311,6 +323,7 @@ export function buildRiskIntelligence(db: DatabaseSync, assessmentId?: string) {
 
     return {
       ...f,
+      is_lab: isLabAssessment(asm || f.assessment_id),
       assessment_name: asm?.name || f.assessment_id,
       target_name: asm?.target_name || '',
       target_url: asm?.target_url || '',
@@ -347,21 +360,21 @@ export function buildRiskIntelligence(db: DatabaseSync, assessmentId?: string) {
       {
         name: 'Asset Criticality Context',
         available: configuredCriticalityCount > 0,
-        source: configuredCriticalityCount > 0 ? 'Configured per assessment in SQLite' : 'Unconfigured on assessments (set in Assessments view)',
+        source: configuredCriticalityCount > 0 ? 'Configured per assessment in SQLite' : 'Not Configured on assessments (set in Assessments & Scope)',
       },
       {
         name: 'Exposure Context',
         available: configuredExposureCount > 0,
-        source: configuredExposureCount > 0 ? 'Configured per assessment in SQLite' : 'Unconfigured on assessments (set in Assessments view)',
+        source: configuredExposureCount > 0 ? 'Configured per assessment in SQLite' : 'Not Configured on assessments (set in Assessments & Scope)',
       },
       {
         name: 'Dependency CVE Reachability',
         available: pipAuditInstalled.cnt > 0 || depCves.length > 0,
-        source: depCves.length > 0 ? 'SQLite dependencies CVE inventory' : 'Unavailable (pip-audit not installed; manifest inventory only)',
+        source: depCves.length > 0 ? 'SQLite dependencies CVE inventory' : 'Not Available (pip-audit not installed; manifest inventory only)',
       },
-      { name: 'EPSS Score', available: false, source: 'Unavailable (no external FIRST EPSS feed configured)' },
-      { name: 'CISA KEV Catalog', available: false, source: 'Unavailable (no external CISA KEV feed configured)' },
-      { name: 'Public Exploit Intelligence', available: false, source: 'Unavailable (no external exploit feed configured)' },
+      { name: 'EPSS Score', available: false, source: 'Not Configured (no external FIRST EPSS feed configured)' },
+      { name: 'CISA KEV Catalog', available: false, source: 'Not Configured (no external CISA KEV feed configured)' },
+      { name: 'Public Exploit Intelligence', available: false, source: 'Not Configured (no external exploit feed configured)' },
     ],
     prioritizedFindings: prioritized,
     criticalQueue,
@@ -441,11 +454,16 @@ function summarizeAssessmentFindings(rows: FindingRow[]) {
   };
 }
 
-export function compareAssessments(db: DatabaseSync, baselineId: string, targetId: string) {
-  const baselineAsm = db.prepare('SELECT * FROM assessments WHERE id = ?').get(baselineId) as unknown as AssessmentRow | undefined;
-  const targetAsm = db.prepare('SELECT * FROM assessments WHERE id = ?').get(targetId) as unknown as AssessmentRow | undefined;
+export function compareAssessments(db: DatabaseSync, baselineId: string, targetId: string, allowedOrgIds?: string[]) {
+  const baselineAsm = db.prepare('SELECT * FROM assessments WHERE id = ?').get(baselineId) as unknown as (AssessmentRow & { organization_id?: string }) | undefined;
+  const targetAsm = db.prepare('SELECT * FROM assessments WHERE id = ?').get(targetId) as unknown as (AssessmentRow & { organization_id?: string }) | undefined;
   if (!baselineAsm || !targetAsm) {
     return null;
+  }
+  if (allowedOrgIds) {
+    if (!allowedOrgIds.includes(baselineAsm.organization_id || 'ORG-DEFAULT') || !allowedOrgIds.includes(targetAsm.organization_id || 'ORG-DEFAULT')) {
+      return null;
+    }
   }
 
   const baseFindings = db.prepare('SELECT * FROM findings WHERE assessment_id = ? ORDER BY cvss_score DESC').all(baselineId) as unknown as FindingRow[];
@@ -563,8 +581,8 @@ export function compareAssessments(db: DatabaseSync, baselineId: string, targetI
   return {
     algorithm:
       'Deterministic 2-tier structural matching: Tier 1 matches SHA-256(CWE + exact affected_location + parameter + category); Tier 2 matches SHA-256(CWE + normalized path leaf + parameter + category). Findings are never classified solely by title.',
-    baseline: { assessment: baselineAsm, metrics: baseSum },
-    target: { assessment: targetAsm, metrics: targSum },
+    baseline: { assessment: { ...baselineAsm, is_lab: isLabAssessment(baselineAsm) }, metrics: baseSum },
+    target: { assessment: { ...targetAsm, is_lab: isLabAssessment(targetAsm) }, metrics: targSum },
     deltas: {
       totalFindings: targSum.total - baseSum.total,
       critical: targSum.severity.Critical - baseSum.severity.Critical,
@@ -588,12 +606,16 @@ export function compareAssessments(db: DatabaseSync, baselineId: string, targetI
 // MODULE 3: Vulnerability Lifecycle Management Overview
 // ---------------------------------------------------------------------------
 
-export function buildLifecycleOverview(db: DatabaseSync, assessmentId?: string) {
+export function buildLifecycleOverview(db: DatabaseSync, assessmentId?: string, allowedOrgIds?: string[]) {
+  const allAssessments = db.prepare('SELECT id, organization_id FROM assessments').all() as Array<{ id: string; organization_id?: string }>;
+  const allowedAsmIds = new Set(
+    (allowedOrgIds ? allAssessments.filter((a) => allowedOrgIds.includes(a.organization_id || 'ORG-DEFAULT')) : allAssessments).map((a) => a.id)
+  );
   const findings = (
-    assessmentId
+    (assessmentId
       ? db.prepare('SELECT * FROM findings WHERE assessment_id = ? ORDER BY cvss_score DESC').all(assessmentId)
-      : db.prepare('SELECT * FROM findings ORDER BY cvss_score DESC').all()
-  ) as unknown as FindingRow[];
+      : db.prepare('SELECT * FROM findings ORDER BY cvss_score DESC').all()) as unknown as FindingRow[]
+  ).filter((f) => allowedAsmIds.has(f.assessment_id));
 
   const users = db.prepare('SELECT username, role FROM users ORDER BY username ASC').all() as Array<{
     username: string;
@@ -646,14 +668,23 @@ export function buildLifecycleOverview(db: DatabaseSync, assessmentId?: string) 
 // MODULE 4: Scanner Intelligence Center
 // ---------------------------------------------------------------------------
 
-export function buildScannerIntelligence(db: DatabaseSync, doctor: DoctorPayload, assessmentId?: string) {
-  const scans = (
-    assessmentId
-      ? db.prepare('SELECT * FROM scan_jobs WHERE assessment_id = ? ORDER BY started_at DESC').all(assessmentId)
-      : db.prepare('SELECT * FROM scan_jobs ORDER BY started_at DESC').all()
-  ) as unknown as ScanJobRow[];
+export function buildScannerIntelligence(db: DatabaseSync, doctor: DoctorPayload, assessmentId?: string, allowedOrgIds?: string[]) {
+  const allAssessments = db.prepare('SELECT id, name, organization_id FROM assessments').all() as Array<{
+    id: string;
+    name: string;
+    organization_id?: string;
+  }>;
+  const assessments = allowedOrgIds
+    ? allAssessments.filter((a) => allowedOrgIds.includes(a.organization_id || 'ORG-DEFAULT'))
+    : allAssessments;
+  const allowedAsmIds = new Set(assessments.map((a) => a.id));
 
-  const assessments = db.prepare('SELECT id, name FROM assessments').all() as Array<{ id: string; name: string }>;
+  const scans = (
+    (assessmentId
+      ? db.prepare('SELECT * FROM scan_jobs WHERE assessment_id = ? ORDER BY started_at DESC').all(assessmentId)
+      : db.prepare('SELECT * FROM scan_jobs ORDER BY started_at DESC').all()) as unknown as ScanJobRow[]
+  ).filter((s) => !s.assessment_id || allowedAsmIds.has(s.assessment_id));
+
   const asmNameMap = new Map(assessments.map((a) => [a.id, a.name]));
 
   const doctorMap = new Map(doctor.tools.map((t) => [t.name.toLowerCase(), t]));
@@ -706,6 +737,7 @@ export function buildScannerIntelligence(db: DatabaseSync, doctor: DoctorPayload
   const engineCatalog = [
     {
       scanner: 'AuditPro-AST-SAST',
+      displayName: 'SentinelSec AST SAST',
       category: 'SAST (Built-In)',
       installed: true,
       configured: true,
@@ -713,6 +745,7 @@ export function buildScannerIntelligence(db: DatabaseSync, doctor: DoctorPayload
     },
     {
       scanner: 'AuditPro-Passive-HTTP',
+      displayName: 'SentinelSec Passive HTTP',
       category: 'DAST (Built-In)',
       installed: true,
       configured: true,
@@ -720,6 +753,7 @@ export function buildScannerIntelligence(db: DatabaseSync, doctor: DoctorPayload
     },
     {
       scanner: 'AuditPro-Manifest-Parser',
+      displayName: 'SentinelSec Manifest Inventory',
       category: 'SCA Inventory (Built-In)',
       installed: true,
       configured: true,
@@ -729,10 +763,11 @@ export function buildScannerIntelligence(db: DatabaseSync, doctor: DoctorPayload
       const tool = doctorMap.get(name);
       return {
         scanner: name,
+        displayName: name,
         category: 'External CLI Scanner',
         installed: Boolean(tool?.installed),
         configured: Boolean(tool?.installed),
-        note: tool?.installed ? `Installed (${tool.version})` : 'Not installed in runtime container',
+        note: tool?.installed ? `Installed (${tool.version})` : 'Scanner Not Installed in runtime container',
       };
     }),
   ].map((entry) => {
@@ -742,7 +777,7 @@ export function buildScannerIntelligence(db: DatabaseSync, doctor: DoctorPayload
       ...entry,
       totalRuns: runs.length,
       lastRunAt: latest?.started_at || null,
-      lastStatus: latest?.lifecycle_phase || (entry.installed ? 'Ready (Idle)' : 'Not Installed'),
+      lastStatus: latest?.lifecycle_phase || (entry.installed ? 'Not Yet Tested' : 'Scanner Not Installed'),
       findingsTotal: runs.reduce((acc, r) => acc + (r.findings_count || 0), 0),
     };
   });
@@ -773,7 +808,8 @@ export function buildExecutiveAnalytics(
   db: DatabaseSync,
   range: string,
   customStart?: string,
-  customEnd?: string
+  customEnd?: string,
+  allowedOrgIds?: string[]
 ) {
   const now = new Date();
   let startDate: Date | null = null;
@@ -807,9 +843,18 @@ export function buildExecutiveAnalytics(
     return Number.isFinite(t) && t >= startDate.getTime() && t <= endDate.getTime();
   };
 
-  const allAssessments = db.prepare('SELECT * FROM assessments ORDER BY created_at DESC').all() as unknown as AssessmentRow[];
-  const allFindings = db.prepare('SELECT * FROM findings ORDER BY cvss_score DESC').all() as unknown as FindingRow[];
-  const allScans = db.prepare('SELECT * FROM scan_jobs ORDER BY started_at DESC').all() as unknown as ScanJobRow[];
+  const rawAssessments = db.prepare('SELECT * FROM assessments ORDER BY created_at DESC').all() as unknown as (AssessmentRow & { organization_id?: string })[];
+  const allAssessments = allowedOrgIds
+    ? rawAssessments.filter((a) => allowedOrgIds.includes(a.organization_id || 'ORG-DEFAULT'))
+    : rawAssessments;
+  const allowedAsmIds = new Set(allAssessments.map((a) => a.id));
+
+  const allFindings = (db.prepare('SELECT * FROM findings ORDER BY cvss_score DESC').all() as unknown as FindingRow[]).filter((f) =>
+    allowedAsmIds.has(f.assessment_id)
+  );
+  const allScans = (db.prepare('SELECT * FROM scan_jobs ORDER BY started_at DESC').all() as unknown as ScanJobRow[]).filter(
+    (s) => !s.assessment_id || allowedAsmIds.has(s.assessment_id)
+  );
 
   const assessments = allAssessments.filter((a) => inRange(a.created_at));
   const findings = allFindings.filter((f) => inRange(f.created_at));
@@ -944,5 +989,6 @@ export function buildExecutiveAnalytics(
     acceptedRiskFindings,
     recurringPatterns,
     traceableBrief,
+    historicalComparison: assessments.length >= 2 ? 'Compare assessments in Assessment Comparison module' : 'No Historical Comparison',
   };
 }
